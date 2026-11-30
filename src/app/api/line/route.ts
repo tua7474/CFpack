@@ -3261,7 +3261,7 @@ const SLIP_LABEL: Record<string, string> = {
   'pack': 'สลิปPACK', 'bb': 'สลิปBB', 'กล่อง': 'สลิปกล่อง',
 }
 
-async function handleImage(messageId: string, userId: string, replyToken: string, source?: Record<string, string>, eventTimestamp?: number) {
+async function handleImage(messageId: string, userId: string, replyToken: string, source?: Record<string, string>, eventTimestamp?: number, skipSlipScan?: boolean) {
   try {
   await ensureTable()  // ensure paid_amount column exists before querying
 
@@ -3451,6 +3451,9 @@ ${itemList}
     }])
   }
 
+  // ── Text-based pre-filter: ถ้า user ส่งข้อความที่บ่งชี้ว่าไม่ใช่สลิปมาด้วยในชุดเดียวกัน → เงียบ
+  if (skipSlipScan) return
+
   // Download image from LINE Content API
   const imgRes = await fetch(`https://api-data.line.me/v2/bot/message/${messageId}/content`, {
     headers: { Authorization: `Bearer ${TOKEN}` },
@@ -3483,7 +3486,7 @@ ${itemList}
           role: 'user',
           content: [
             { type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } },
-            { type: 'text', text: 'ดูรูปนี้แล้วตัดสินใจก่อน: ถ้าไม่ใช่สลิปโอนเงินธนาคาร เช่น ใบจองสินค้า, ใบแจ้งหนี้, ใบเสร็จร้านค้า, รูปสินค้า, เอกสารอื่นๆ → ตอบ {"error": "not a slip"} ทันที\nถ้าใช่สลิปโอนเงินธนาคารเท่านั้น ให้อ่านและตอบเป็น JSON เท่านั้น ไม่ต้องอธิบาย:\n{"amount": ตัวเลขยอดโอน (ไม่มีสัญลักษณ์ เช่น 22254.10), "account_name": "ชื่อบัญชีผู้รับ (เฉพาะชื่อ ไม่ต้องมีธนาคาร)", "date": "YYYY-MM-DD (วันที่โอนในรูปแบบ Gregorian)"}' }
+            { type: 'text', text: 'นี่คือสลิปโอนเงิน กรุณาอ่านและตอบเป็น JSON เท่านั้น ไม่ต้องอธิบาย:\n{"amount": ตัวเลขยอดโอน (ไม่มีสัญลักษณ์ เช่น 22254.10), "account_name": "ชื่อบัญชีผู้รับ (เฉพาะชื่อ ไม่ต้องมีธนาคาร)", "date": "YYYY-MM-DD (วันที่โอนในรูปแบบ Gregorian)"}\nถ้าไม่ใช่สลิปโอนเงินหรืออ่านไม่ได้ให้ตอบ: {"error": "not a slip"}' }
           ]
         }]
       })
@@ -3573,6 +3576,23 @@ export async function POST(req: NextRequest) {
 
   const { events = [] } = JSON.parse(body)
 
+  // ── Text-based pre-filter: scan text events ในชุดเดียวกัน ────────────────────
+  // ถ้า user ส่ง text ที่มีคีย์เวิร์ดบ่งชี้ว่าไม่ใช่สลิป → ข้ามการสแกนรูปของ user นั้น
+  const NON_SLIP_KEYWORDS = ['ใบจอง', 'จองสินค้า', 'booking', 'ใบกำกับ', 'ใบแจ้งหนี้', 'invoice', 'ใบเสร็จ']
+  const skipSlipUsers = new Set<string>()
+  for (const ev of events as Record<string, unknown>[]) {
+    if (ev.type === 'message') {
+      const msg = ev.message as Record<string, unknown>
+      if (msg?.type === 'text') {
+        const text = String(msg.text ?? '').toLowerCase()
+        const uid  = (ev.source as Record<string, string>)?.userId
+        if (uid && NON_SLIP_KEYWORDS.some(kw => text.includes(kw.toLowerCase()))) {
+          skipSlipUsers.add(uid)
+        }
+      }
+    }
+  }
+
   await Promise.all(events.map(async (ev: Record<string, unknown>) => {
     const source      = ev.source as Record<string, string>
     const userId      = source?.userId ?? ''
@@ -3606,7 +3626,7 @@ export async function POST(req: NextRequest) {
       } else if (ev.type === 'message') {
         const msg = ev.message as Record<string, unknown>
         if (msg?.type === 'text')  await handleText(msg.text as string, userId, replyToken, source)
-        if (msg?.type === 'image') await handleImage(msg.id as string, userId, replyToken, source, ev.timestamp as number)
+        if (msg?.type === 'image') await handleImage(msg.id as string, userId, replyToken, source, ev.timestamp as number, skipSlipUsers.has(userId))
       }
     } catch (e) {
       console.error('[webhook] unhandled error for event', ev.type, e)
