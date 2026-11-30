@@ -197,6 +197,12 @@ function WeeklyCompactCell({ entries, amtColor, title, onDetail, storeEntries, c
 
   const groups = [
     {
+      label: 'ก่อนหน้า',
+      items:   entries.filter(e => e.date < twoMondaysStr),
+      stores:  (storeEntries ?? []).filter(e => e.date < twoMondaysStr),
+      pastSat: true,
+    },
+    {
       label: '2 สัปดาห์ก่อน',
       items:   entries.filter(e => e.date >= twoMondaysStr && e.date < lastMondayStr),
       stores:  (storeEntries ?? []).filter(e => e.date >= twoMondaysStr && e.date < lastMondayStr),
