@@ -1061,12 +1061,8 @@ function Booking2Inner() {
   }
   if (Object.values(foyPending).some(d => d.amount > 0)) _hasNonBB = true
   const canBubbleNoVat = _hasBB && !_hasNonBB && isBBDirectMode
-  // บับเบิลบังคับแวต: มีบับเบิลในออเดอร์ + เบิกจากโกดัง/สาย4
-  const bubbleForceVat: boolean = _hasBB && (() => {
-    if (!withdrawalTypeId) return false
-    const wt = withdrawalTypes.find(w => w.id === withdrawalTypeId)
-    return !!(wt && (wt.name.includes('โกดัง') || wt.name.includes('สาย4') || wt.name.includes('สาย 4')))
-  })()
+  // บับเบิลบังคับแวต: มีบับเบิลในออเดอร์ + ไม่ใช่โรงBB (BBส่งตรง/รับเอง)
+  const bubbleForceVat: boolean = _hasBB && !isBBDirectMode
   const _isBubbleForcedMode = _hasBB && !_hasNonBB && _totalBubbleUnits > 20
   const _isBubbleFullTruck  = _isBubbleForcedMode && isBBDirectMode && _totalBubbleUnits >= 120 && _totalBubbleUnits <= 128
   // แถมฟรี 8 units: 65g×4 → 130g×2 → 32.5g×8 (excl-VAT price)
