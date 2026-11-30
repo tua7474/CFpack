@@ -28,6 +28,7 @@ interface ProductionRow {
   raw_kg?: number       // stored in new_job_kg in DB
   raw_date?: string     // stored in new_job_date in DB
   sessions: Session[]
+  is_done?: boolean
 }
 
 interface StockColor {
@@ -89,7 +90,9 @@ export default function FoyLinePage() {
   const [loading,    setLoading]  = useState(true)
   const [savingAll,  setSavingAll] = useState(false)
   const [saveMsg,    setSaveMsg]  = useState<string | null>(null)
+  const [confirmDeleteIdx, setConfirmDeleteIdx] = useState<number | null>(null)
   const timers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map())
+  const confirmDeleteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // ── Load ────────────────────────────────────────────────────────────────────
 
@@ -272,6 +275,28 @@ export default function FoyLinePage() {
     setRows(prev => prev.filter((_, i) => i !== rowIdx))
   }, [rows])
 
+  const handleDeleteClick = useCallback((rowIdx: number) => {
+    if (confirmDeleteIdx === rowIdx) {
+      if (confirmDeleteTimer.current) clearTimeout(confirmDeleteTimer.current)
+      setConfirmDeleteIdx(null)
+      deleteRow(rowIdx)
+    } else {
+      if (confirmDeleteTimer.current) clearTimeout(confirmDeleteTimer.current)
+      setConfirmDeleteIdx(rowIdx)
+      confirmDeleteTimer.current = setTimeout(() => setConfirmDeleteIdx(null), 2000)
+    }
+  }, [confirmDeleteIdx, deleteRow])
+
+  const setDone = useCallback(async (rowIdx: number, done: boolean) => {
+    const row = rows[rowIdx]
+    if (!row.id) return
+    setRows(prev => prev.map((r, i) => i === rowIdx ? { ...r, is_done: done } : r))
+    await fetch('/api/foy-production', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: row.id, is_done: done }),
+    })
+  }, [rows])
+
   const addRow = () => setRows(prev => [{ ...emptyRow(), lot_number: genLotNumber() }, ...prev])
 
   const addSession = useCallback((rowIdx: number) => {
@@ -425,7 +450,7 @@ export default function FoyLinePage() {
                 const colors    = colorOptions(row.model_name ?? '')
 
                 return (
-                  <tr key={rowIdx} className={`border-b border-gray-100 hover:bg-yellow-50/30 align-top ${displayIdx % 2 === 0 ? 'bg-white' : 'bg-gray-200'}`}>
+                  <tr key={rowIdx} className={`border-b border-gray-100 align-top ${row.is_done ? 'bg-green-100' : displayIdx % 2 === 0 ? 'bg-white hover:bg-yellow-50/30' : 'bg-gray-200 hover:bg-yellow-50/30'}`}>
 
                     {/* ── Col 0: ชื่อล็อต ── */}
                     <td className="px-2 py-1.5 border-r border-gray-200 align-middle text-center">
@@ -444,7 +469,8 @@ export default function FoyLinePage() {
                             type="number" inputMode="decimal" step="1"
                             value={row.paper_cost ?? ''}
                             onChange={e => updateCost(rowIdx, 'paper_cost', e.target.value)}
-                            className="w-[52px] px-0.5 py-0.5 text-[10px] border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-[#9b9484] text-right text-black bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            disabled={!!row.is_done}
+                            className="w-[52px] px-0.5 py-0.5 text-[10px] border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-[#9b9484] text-right text-black bg-white disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                             placeholder="0"
                           />
                           <span className="text-[9px] text-gray-400 shrink-0">รถ</span>
@@ -452,7 +478,8 @@ export default function FoyLinePage() {
                             type="number" inputMode="decimal" step="1"
                             value={row.transport_cost ?? ''}
                             onChange={e => updateCost(rowIdx, 'transport_cost', e.target.value)}
-                            className="w-[52px] px-0.5 py-0.5 text-[10px] border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-[#9b9484] text-right text-black bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            disabled={!!row.is_done}
+                            className="w-[52px] px-0.5 py-0.5 text-[10px] border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-[#9b9484] text-right text-black bg-white disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                             placeholder="0"
                           />
                         </div>
@@ -475,7 +502,8 @@ export default function FoyLinePage() {
                         <select
                           value={row.model_name ?? ''}
                           onChange={e => updateModel(rowIdx, e.target.value)}
-                          className="w-[90px] shrink-0 px-1 py-0.5 text-[11px] border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-[#9b9484] bg-white text-black"
+                          disabled={!!row.is_done}
+                          className="w-[90px] shrink-0 px-1 py-0.5 text-[11px] border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-[#9b9484] bg-white text-black disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <option value="">-- รุ่น --</option>
                           {MODELS.map(m => (
@@ -485,7 +513,7 @@ export default function FoyLinePage() {
                         <select
                           value={row.color_name ?? ''}
                           onChange={e => updateColor(rowIdx, e.target.value)}
-                          disabled={!row.model_name || colors.length === 0}
+                          disabled={!!row.is_done || !row.model_name || colors.length === 0}
                           className="flex-1 min-w-0 px-1 py-0.5 text-[11px] border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-[#9b9484] bg-white text-black disabled:opacity-40"
                         >
                           <option value="">-- สี --</option>
@@ -501,13 +529,15 @@ export default function FoyLinePage() {
                           type="date"
                           value={row.raw_date ?? ''}
                           onChange={e => updateRawDate(rowIdx, e.target.value)}
-                          className="w-[112px] shrink-0 px-1 py-0.5 text-[10px] border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-[#9b9484] text-black bg-white"
+                          disabled={!!row.is_done}
+                          className="w-[112px] shrink-0 px-1 py-0.5 text-[10px] border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-[#9b9484] text-black bg-white disabled:opacity-50 disabled:cursor-not-allowed"
                         />
                         <input
                           type="number" inputMode="decimal" step="0.1"
                           value={row.raw_kg ?? ''}
                           onChange={e => updateRawKg(rowIdx, e.target.value)}
-                          className="flex-1 min-w-0 px-1 py-0.5 text-[11px] border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-[#9b9484] text-center text-black bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          disabled={!!row.is_done}
+                          className="flex-1 min-w-0 px-1 py-0.5 text-[11px] border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-[#9b9484] text-center text-black bg-white disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           placeholder="กก."
                         />
                       </div>
@@ -527,8 +557,8 @@ export default function FoyLinePage() {
                               type="number" inputMode="decimal" step="0.1"
                               value={active ? (sess?.kg ?? '') : ''}
                               onChange={e => updateSessionKg(rowIdx, si, e.target.value)}
-                              disabled={!active}
-                              className={numCls + (active ? '' : ' opacity-20 cursor-not-allowed')}
+                              disabled={!active || !!row.is_done}
+                              className={numCls + (!active || row.is_done ? ' opacity-20 cursor-not-allowed' : '')}
                               placeholder="กก."
                             />
                           </td>
@@ -538,8 +568,8 @@ export default function FoyLinePage() {
                             <select
                               value={active ? (sess?.cut_type ?? '') : ''}
                               onChange={e => updateSessionType(rowIdx, si, e.target.value)}
-                              disabled={!active}
-                              className={'w-full px-0 py-0.5 text-[9px] border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-[#9b9484] bg-white text-black' + (active ? '' : ' opacity-20 cursor-not-allowed')}
+                              disabled={!active || !!row.is_done}
+                              className={'w-full px-0 py-0.5 text-[9px] border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-[#9b9484] bg-white text-black' + (!active || row.is_done ? ' opacity-20 cursor-not-allowed' : '')}
                             >
                               <option value="">--</option>
                               {CUT_TYPES.map(t => (
@@ -555,8 +585,9 @@ export default function FoyLinePage() {
                     <td className="px-1 py-2 border-r border-gray-200 text-center align-middle bg-gray-50">
                       <button
                         onClick={() => addSession(rowIdx)}
+                        disabled={!!row.is_done}
                         title="เพิ่มครั้งตัด"
-                        className="w-6 h-6 rounded-full bg-gray-200 hover:bg-[#9b9484] hover:text-white text-gray-600 font-bold text-sm leading-none transition-colors flex items-center justify-center mx-auto"
+                        className="w-6 h-6 rounded-full bg-gray-200 hover:bg-[#9b9484] hover:text-white text-gray-600 font-bold text-sm leading-none transition-colors flex items-center justify-center mx-auto disabled:opacity-30 disabled:cursor-not-allowed"
                       >
                         +
                       </button>
@@ -602,14 +633,35 @@ export default function FoyLinePage() {
                       )}
                     </td>
 
-                    {/* ── ลบ ── */}
+                    {/* ── ครบ / ลบ ── */}
                     <td className="px-2 py-2 border-l border-gray-200 text-center align-middle">
-                      <button
-                        onClick={() => { if (confirm('ลบแถวนี้?')) deleteRow(rowIdx) }}
-                        className="px-2 py-0.5 text-[10px] rounded bg-red-50 hover:bg-red-100 text-red-500 border border-red-200 transition-colors"
-                      >
-                        ลบ
-                      </button>
+                      {row.is_done ? (
+                        <button
+                          onClick={() => setDone(rowIdx, false)}
+                          className="text-[9px] text-gray-400 hover:text-gray-600 underline leading-tight"
+                        >
+                          รีเซ็ต
+                        </button>
+                      ) : (
+                        <div className="flex flex-col gap-1 items-center">
+                          <button
+                            onClick={() => setDone(rowIdx, true)}
+                            className="px-2 py-0.5 text-[10px] rounded bg-green-50 hover:bg-green-100 text-green-600 border border-green-200 transition-colors"
+                          >
+                            ครบ
+                          </button>
+                          <button
+                            onClick={() => handleDeleteClick(rowIdx)}
+                            className={`px-2 py-0.5 text-[10px] rounded border transition-colors ${
+                              confirmDeleteIdx === rowIdx
+                                ? 'bg-red-500 text-white border-red-600'
+                                : 'bg-red-50 hover:bg-red-100 text-red-500 border-red-200'
+                            }`}
+                          >
+                            {confirmDeleteIdx === rowIdx ? 'กดอีกครั้ง' : 'ลบ'}
+                          </button>
+                        </div>
+                      )}
                     </td>
 
                   </tr>

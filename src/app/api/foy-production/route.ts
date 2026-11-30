@@ -23,6 +23,7 @@ async function ensureSchema() {
   await pool.query(`ALTER TABLE foy_production ADD COLUMN IF NOT EXISTS lot_number VARCHAR(20)`).catch(() => {})
   await pool.query(`ALTER TABLE foy_production ADD COLUMN IF NOT EXISTS paper_cost DECIMAL(12,2) NOT NULL DEFAULT 0`).catch(() => {})
   await pool.query(`ALTER TABLE foy_production ADD COLUMN IF NOT EXISTS transport_cost DECIMAL(12,2) NOT NULL DEFAULT 0`).catch(() => {})
+  await pool.query(`ALTER TABLE foy_production ADD COLUMN IF NOT EXISTS is_done BOOLEAN NOT NULL DEFAULT FALSE`).catch(() => {})
   await pool.query(`ALTER TABLE paper_stock_log ADD COLUMN IF NOT EXISTS lot_number VARCHAR(20)`).catch(() => {})
 }
 
@@ -80,6 +81,7 @@ export async function GET() {
            new_job_date::text  AS raw_date,
            sessions,
            synced_kg::float    AS synced_kg,
+           is_done,
            created_at, updated_at
     FROM foy_production ORDER BY created_at ASC
   `)
@@ -111,6 +113,12 @@ export async function PATCH(req: NextRequest) {
   await ensureSchema()
   const b = await req.json()
   if (!b.id) return NextResponse.json({ error: 'id required' }, { status: 400 })
+
+  // is_done toggle — lightweight path, skip full update
+  if (b.is_done !== undefined && Object.keys(b).every(k => ['id', 'is_done'].includes(k))) {
+    await pool.query(`UPDATE foy_production SET is_done = $1, updated_at = NOW() WHERE id = $2`, [b.is_done, b.id])
+    return NextResponse.json({ ok: true })
+  }
 
   // Read current synced_kg before update
   const { rows: cur } = await pool.query(
