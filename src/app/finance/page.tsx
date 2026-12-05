@@ -788,7 +788,7 @@ export default function FinancePage() {
                   </tr>
                   <tr className="bg-[#9b9484] text-white text-left">
                     <th className="px-3 py-2 border-r border-gray-500 whitespace-nowrap">ชื่อสาขา</th>
-                    <th className={`${thBase} bg-green-700`}>ยอดตรงใบจอง</th>
+                    <th className={`${thBase} bg-amber-600`}>ยอดหักค่าของคงเหลือ</th>
                     <th className={`${thBase} bg-amber-700`}>หักค่าของ</th>
                     <th className={`${thBase} bg-blue-700`}>แวต</th>
                     <th className={`${thBase} bg-purple-700 border-r-2 border-white/40`}>Fee</th>
@@ -802,7 +802,7 @@ export default function FinancePage() {
                 </thead>
                 <tbody>
                   {grouped.map(({ color, items }) => {
-                    const gPay     = sumEntries(items, 'pay')
+                    const gStoreRemaining = items.reduce((s, b) => s + b.store.filter(e => !e.deducted).reduce((ss, e) => ss + e.amount, 0), 0)
                     const gStore   = sumEntries(items, 'store')
                     const gVat     = sumEntries(items, 'vat')
                     const gFee     = sumEntries(items, 'fee')
@@ -834,7 +834,19 @@ export default function FinancePage() {
                             </div>
                           </td>
                           <td className="px-3 py-2 border-r border-gray-200 text-right">
-                            <GroupedSlipCell entries={b.pay}   amtColor="text-green-700" title={`${b.name} — ยอดตรงใบจอง`}   onDetail={setModal} compact />
+                            {(() => {
+                              const remaining = b.store.filter(e => !e.deducted)
+                              const total = remaining.reduce((s, e) => s + e.amount, 0)
+                              if (total === 0) return <span className="text-gray-300 text-[10px]">-</span>
+                              return (
+                                <button
+                                  onClick={() => setStoreModal({ branch: b.name, entries: b.store })}
+                                  className="text-left text-[11px] font-mono font-semibold text-amber-600 hover:underline"
+                                >
+                                  {fmtAmt(total)}
+                                </button>
+                              )
+                            })()}
                           </td>
                           <td className="px-3 py-2 border-r border-gray-200 text-right">
                             <StoreSummaryCell
@@ -863,8 +875,8 @@ export default function FinancePage() {
 
                       <tr key={`gt-${color}`} className={`border-b-2 border-gray-300 text-[10px] font-semibold ${GROUP_HEADER_BG[color]} opacity-80`}>
                         <td className="px-3 py-1 text-right border-r border-gray-300 whitespace-nowrap">รวมกลุ่ม</td>
-                        <td className="px-3 py-1 text-right font-mono border-r border-gray-300 whitespace-nowrap">{fmtTotal(gPay)}</td>
-                        <td className="px-3 py-1 text-right font-mono border-r border-gray-300 whitespace-nowrap">{fmtTotal(gPay + gStore)}</td>
+                        <td className="px-3 py-1 text-right font-mono border-r border-gray-300 whitespace-nowrap">{fmtTotal(gStoreRemaining)}</td>
+                        <td className="px-3 py-1 text-right font-mono border-r border-gray-300 whitespace-nowrap">{fmtTotal(gStore)}</td>
                         <td className="px-3 py-1 text-right font-mono border-r border-gray-300 whitespace-nowrap">{fmtTotal(gVat)}</td>
                         <td className="px-3 py-1 text-right font-mono border-r border-gray-300 whitespace-nowrap">{fmtTotal(gFee)}</td>
                         <td className="px-3 py-1 text-right font-mono border-r border-gray-300 whitespace-nowrap">{fmtTotal(gTotal)}</td>
@@ -877,8 +889,8 @@ export default function FinancePage() {
                 <tfoot>
                   <tr className="bg-[#9b9484] text-white font-bold text-xs">
                     <td className="px-3 py-2 border-r border-gray-500 whitespace-nowrap">รวมทั้งหมด ({periodLabel[period]})</td>
-                    <td className="px-3 py-2 border-r border-gray-500 text-right font-mono whitespace-nowrap">{fmtTotal(grand.pay(data))}</td>
-                    <td className="px-3 py-2 border-r border-gray-500 text-right font-mono whitespace-nowrap">{fmtTotal(grand.pay(data) + grand.store(data))}</td>
+                    <td className="px-3 py-2 border-r border-gray-500 text-right font-mono whitespace-nowrap">{fmtTotal(data.reduce((s, b) => s + b.store.filter(e => !e.deducted).reduce((ss, e) => ss + e.amount, 0), 0))}</td>
+                    <td className="px-3 py-2 border-r border-gray-500 text-right font-mono whitespace-nowrap">{fmtTotal(grand.store(data))}</td>
                     <td className="px-3 py-2 border-r border-gray-500 text-right font-mono whitespace-nowrap">{fmtTotal(grand.vat(data))}</td>
                     <td className="px-3 py-2 border-r border-gray-500 text-right font-mono whitespace-nowrap">{fmtTotal(grand.fee(data))}</td>
                     <td className="px-3 py-2 border-r border-gray-500 text-right font-mono whitespace-nowrap">{fmtTotal(grand.total(data))}</td>
