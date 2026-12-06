@@ -48,7 +48,7 @@ const GROUP_LABEL: Record<ColorGroup, string> = {
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-interface SlipEntry { date: string; amount: number; order_no?: string; payment_status?: string; slip_id?: number; deducted?: boolean }
+interface SlipEntry { date: string; amount: number; order_no?: string; payment_status?: string; slip_id?: number; deducted?: boolean; category?: string }
 interface BranchFinance {
   id: number; name: string; color_group: string | null
   pay: SlipEntry[]; store: SlipEntry[]; vat: SlipEntry[]; fee: SlipEntry[]
@@ -636,9 +636,16 @@ function StoreDeductModal({ branch, entries, onClose, onReload }: {
                   <span className={`text-[10px] ${isDeducted ? 'text-gray-400' : 'text-gray-500'}`}>
                     {fmtDateShort(e.date)}
                   </span>
-                  <span className={`text-xs font-mono font-semibold ${isDeducted ? 'text-gray-400 line-through' : 'text-amber-700'}`}>
-                    {fmtAmt(e.amount)}
-                  </span>
+                  <div className="flex items-center gap-1">
+                    <span className={`text-xs font-mono font-semibold ${isDeducted ? 'text-gray-400 line-through' : 'text-amber-700'}`}>
+                      {fmtAmt(e.amount)}
+                    </span>
+                    {e.category && (
+                      <span className={`text-[9px] font-bold px-1 py-0.5 rounded leading-none ${isDeducted ? 'bg-gray-100 text-gray-400' : 'bg-amber-100 text-amber-700'}`}>
+                        {e.category}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <button
                   onClick={() => handleToggle(e)}

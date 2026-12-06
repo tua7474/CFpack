@@ -33,7 +33,7 @@ async function ensureFeeTable() {
   `)
 }
 
-export interface SlipEntry { date: string; amount: number; order_no?: string; payment_status?: string; slip_id?: number; deducted?: boolean }
+export interface SlipEntry { date: string; amount: number; order_no?: string; payment_status?: string; slip_id?: number; deducted?: boolean; category?: string }
 export interface BranchFinanceRow {
   id: number; name: string; color_group: string | null
   pay:   SlipEntry[]
@@ -130,7 +130,7 @@ export async function GET(req: NextRequest) {
   const slipMap: Record<number, { pay: SlipEntry[]; store: SlipEntry[]; vat: SlipEntry[]; fee: SlipEntry[] }> = {}
   for (const s of slipRows) {
     if (!slipMap[s.branch_id]) slipMap[s.branch_id] = { pay: [], store: [], vat: [], fee: [] }
-    const entry: SlipEntry = { date: s.slip_date, amount: s.amount, slip_id: s.id, deducted: s.deducted }
+    const entry: SlipEntry = { date: s.slip_date, amount: s.amount, slip_id: s.id, deducted: s.deducted, category: s.category }
     if (s.category === 'vat') {
       slipMap[s.branch_id].vat.push(entry)
     } else if (s.category === 'fee') {
