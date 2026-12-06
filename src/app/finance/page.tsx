@@ -557,10 +557,10 @@ function StoreSummaryCell({ entries, onClick }: { entries: SlipEntry[]; onClick:
   if (entries.length === 0) return <span className="text-gray-300 text-[10px]">-</span>
   const { thisMondayStr, lastMondayStr, twoMondaysStr } = getWeekBounds()
   const groups = [
-    { label: '2wk', items: entries.filter(e => e.date >= twoMondaysStr && e.date < lastMondayStr) },
-    { label: '1wk', items: entries.filter(e => e.date >= lastMondayStr && e.date < thisMondayStr) },
-    { label: 'now', items: entries.filter(e => e.date >= thisMondayStr) },
-    { label: 'old', items: entries.filter(e => e.date < twoMondaysStr) },
+    { label: 'ก่อน', items: entries.filter(e => e.date < twoMondaysStr) },
+    { label: '2wk',  items: entries.filter(e => e.date >= twoMondaysStr && e.date < lastMondayStr) },
+    { label: '1wk',  items: entries.filter(e => e.date >= lastMondayStr && e.date < thisMondayStr) },
+    { label: 'now',  items: entries.filter(e => e.date >= thisMondayStr) },
   ].filter(g => g.items.length > 0)
   const fmt = (n: number) => n.toLocaleString('th-TH', { maximumFractionDigits: 0 })
   if (groups.length === 0) return (
@@ -571,17 +571,11 @@ function StoreSummaryCell({ entries, onClick }: { entries: SlipEntry[]; onClick:
   return (
     <div className="flex flex-col gap-0.5">
       {groups.map(({ label, items }) => {
-        const nd = items.filter(e => !e.deducted)
-        const dc = items.filter(e => e.deducted).length
+        const total = items.reduce((s, e) => s + e.amount, 0)
         return (
           <button key={label} onClick={onClick}
-            className="text-left text-[11px] font-mono font-semibold hover:underline leading-tight flex items-center gap-1">
-            {nd.length > 0 && (
-              <span className="text-green-600">{nd.length}/{fmt(nd.reduce((s, e) => s + e.amount, 0))}</span>
-            )}
-            {dc > 0 && (
-              <span className="text-gray-400 text-[9px]">(+{dc})</span>
-            )}
+            className="text-left text-[11px] font-mono font-semibold text-amber-700 hover:underline leading-tight">
+            {label}/{fmt(total)}
           </button>
         )
       })}
@@ -789,7 +783,7 @@ export default function FinancePage() {
                   <tr className="bg-[#9b9484] text-white text-left">
                     <th className="px-3 py-2 border-r border-gray-500 whitespace-nowrap">ชื่อสาขา</th>
                     <th className={`${thBase} bg-amber-600`}>ยอดหักค่าของคงเหลือ</th>
-                    <th className={`${thBase} bg-amber-700`}>หักค่าของ</th>
+                    <th className={`${thBase} bg-amber-700`}>สลิปหักค่าของ</th>
                     <th className={`${thBase} bg-blue-700`}>แวต</th>
                     <th className={`${thBase} bg-purple-700 border-r-2 border-white/40`}>Fee</th>
                     <th className={`${thBase}`}>ยอดรวมใบจอง</th>
