@@ -235,7 +235,7 @@ function WeeklyCompactCell({ entries, amtColor, title, onDetail, storeEntries, c
         return (
           <div key={label} className="flex items-center gap-1">
             <button
-              onClick={() => onDetail({ title: `${title} (${label})`, entries: items, storeSlips: allStoreEntries.length > 0 ? allStoreEntries : undefined })}
+              onClick={() => onDetail({ title: `${title} (${label})`, entries: items, storeSlips: allCreditIds.length > 0 ? (creditEntries ?? []) : undefined })}
               className={`text-left text-[11px] font-mono font-semibold ${dynColor} hover:underline leading-tight flex items-center gap-1`}
             >
               <span>{showCount ? `${items.length}/` : ''}{fmt(orderTotal)}</span>
