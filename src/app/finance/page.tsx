@@ -588,13 +588,18 @@ function StoreSummaryCell({ entries, onWeekClick }: { entries: SlipEntry[]; onWe
 function StoreDeductModal({ branch, entries, onClose, onReload }: {
   branch: string; entries: SlipEntry[]; onClose: () => void; onReload: () => void
 }) {
+  const [localEntries, setLocalEntries] = useState<SlipEntry[]>(() =>
+    [...entries].sort((a, b) => a.date.localeCompare(b.date))
+  )
   const [toggling, setToggling] = useState<Set<number>>(new Set())
 
-  const sorted = [...entries].sort((a, b) => a.date.localeCompare(b.date))
+  const sorted = localEntries
 
   const handleToggle = async (entry: SlipEntry) => {
     if (!entry.slip_id) return
     const id = entry.slip_id
+    // Optimistic update — flip deducted ทันที ไม่รอ API
+    setLocalEntries(prev => prev.map(e => e.slip_id === id ? { ...e, deducted: !e.deducted } : e))
     setToggling(prev => new Set(prev).add(id))
     await fetch('/api/slips', {
       method: 'PATCH',
@@ -602,7 +607,7 @@ function StoreDeductModal({ branch, entries, onClose, onReload }: {
       body: JSON.stringify({ id, deducted: !entry.deducted }),
     })
     setToggling(prev => { const n = new Set(prev); n.delete(id); return n })
-    onReload()
+    onReload() // refresh ตารางหลัก แต่ไม่ปิด modal
   }
 
   const nonDeducted = sorted.filter(e => !e.deducted)
@@ -914,7 +919,7 @@ export default function FinancePage() {
           branch={storeModal.branch}
           entries={storeModal.entries}
           onClose={() => setStoreModal(null)}
-          onReload={() => { setStoreModal(null); load() }}
+          onReload={() => load()}
         />
       )}
     </div>
