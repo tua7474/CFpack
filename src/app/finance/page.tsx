@@ -553,7 +553,7 @@ function GroupedSlipCell({ entries, amtColor, title, onDetail, compact }: {
 
 // ── StoreSummaryCell — แสดงยอด store slips ในตาราง ───────────────────────────
 
-function StoreSummaryCell({ entries, onClick }: { entries: SlipEntry[]; onClick: () => void }) {
+function StoreSummaryCell({ entries, onWeekClick }: { entries: SlipEntry[]; onWeekClick: (items: SlipEntry[]) => void }) {
   if (entries.length === 0) return <span className="text-gray-300 text-[10px]">-</span>
   const { thisMondayStr, lastMondayStr, twoMondaysStr } = getWeekBounds()
   const groups = [
@@ -564,7 +564,7 @@ function StoreSummaryCell({ entries, onClick }: { entries: SlipEntry[]; onClick:
   ].filter(g => g.items.length > 0)
   const fmt = (n: number) => n.toLocaleString('th-TH', { maximumFractionDigits: 0 })
   if (groups.length === 0) return (
-    <button onClick={onClick} className="text-[9px] text-gray-400 hover:text-gray-600 leading-tight">
+    <button onClick={() => onWeekClick(entries)} className="text-[9px] text-gray-400 hover:text-gray-600 leading-tight">
       ดูประวัติ
     </button>
   )
@@ -573,7 +573,7 @@ function StoreSummaryCell({ entries, onClick }: { entries: SlipEntry[]; onClick:
       {groups.map(({ label, items }) => {
         const total = items.reduce((s, e) => s + e.amount, 0)
         return (
-          <button key={label} onClick={onClick}
+          <button key={label} onClick={() => onWeekClick(items)}
             className="text-left text-[11px] font-mono font-semibold text-amber-700 hover:underline leading-tight">
             {label}/{fmt(total)}
           </button>
@@ -845,7 +845,7 @@ export default function FinancePage() {
                           <td className="px-3 py-2 border-r border-gray-200 text-right">
                             <StoreSummaryCell
                               entries={b.store}
-                              onClick={() => setStoreModal({ branch: b.name, entries: b.store })}
+                              onWeekClick={(items) => setStoreModal({ branch: b.name, entries: items })}
                             />
                           </td>
                           <td className="px-3 py-2 border-r border-gray-200 text-right">
