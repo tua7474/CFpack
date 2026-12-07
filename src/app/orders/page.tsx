@@ -657,7 +657,7 @@ export default function OrdersPage() {
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '4mm', borderTop: '1px solid #bbb', paddingTop: '1mm', marginTop: '1mm' }}>
                     <span style={{ fontSize: '11pt', fontWeight: 'bold', color: '#111' }}>ยอดสุทธิ (หักส่วนลดแล้ว)</span>
-                    <span style={{ fontSize: '13pt', fontWeight: 'bold', color: '#c05000' }}>{fmtMoney(grandTotal)} บาท</span>
+                    <span style={{ fontSize: '13pt', fontWeight: 'bold', color: '#c05000' }}>{fmtMoney(displayTotal - couponAmt)} บาท</span>
                   </div>
                 </div>
               ) : (
