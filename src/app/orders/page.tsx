@@ -631,7 +631,7 @@ export default function OrdersPage() {
 
           {/* Grand total + signature — full width, never split */}
           {(() => {
-            // คำนวณยอดรวมจากรายการที่แสดงจริง (ไม่ใช่จาก DB) เพื่อให้ตรงกับสิ่งที่พิมพ์
+            // ใช้ grandTotal (nv_total/v_total จาก DB) เหมือน booking2 เพื่อให้ตรงกับยอดที่บันทึกไว้
             const itemsTotal = sections.reduce((sum, [, { items }]) =>
               sum + items.reduce((s, it) => s + it.total, 0), 0)
             const foyCalcTotal = Array.from(foyModelMap.values()).flat().reduce((s, fi) => s + fi.total, 0)
@@ -642,7 +642,6 @@ export default function OrdersPage() {
               (vatLabel === 'NV' && couponCol === 'no-vat') ||
               (vatLabel === 'V'  && couponCol === 'vat')
             )
-            const netTotal = showCouponHere ? displayTotal - couponAmt : displayTotal
             return (
           <div style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
             <div style={{ marginTop: '3mm', borderTop: '2px solid #888', paddingTop: '2mm' }}>
@@ -658,13 +657,13 @@ export default function OrdersPage() {
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '4mm', borderTop: '1px solid #bbb', paddingTop: '1mm', marginTop: '1mm' }}>
                     <span style={{ fontSize: '11pt', fontWeight: 'bold', color: '#111' }}>ยอดสุทธิ (หักส่วนลดแล้ว)</span>
-                    <span style={{ fontSize: '13pt', fontWeight: 'bold', color: '#c05000' }}>{fmtMoney(netTotal)} บาท</span>
+                    <span style={{ fontSize: '13pt', fontWeight: 'bold', color: '#c05000' }}>{fmtMoney(grandTotal)} บาท</span>
                   </div>
                 </div>
               ) : (
                 <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '4mm' }}>
                   <span style={{ fontSize: '11pt', fontWeight: 'bold', color: '#111' }}>ยอดเงินรวม</span>
-                  <span style={{ fontSize: '12pt', fontWeight: 'bold', color: '#111' }}>{fmtMoney(displayTotal)} บาท</span>
+                  <span style={{ fontSize: '12pt', fontWeight: 'bold', color: '#111' }}>{fmtMoney(grandTotal)} บาท</span>
                 </div>
               )}
             </div>
