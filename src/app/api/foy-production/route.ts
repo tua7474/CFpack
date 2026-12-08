@@ -40,7 +40,7 @@ function sessionsTotal(sessions: { kg?: number }[]): number {
   return sessions.reduce((s, sess) => s + (Number(sess?.kg) || 0), 0)
 }
 
-async function syncStockAdd(colorName: string, deltaKg: number, lotNumber?: string | null) {
+async function syncStockAdd(colorName: string, deltaKg: number, lotNumber?: string | null, sessionDate?: string | null) {
   const { rows } = await pool.query(
     `UPDATE paper_stock
      SET stock_qty      = stock_qty + $1,
@@ -51,9 +51,13 @@ async function syncStockAdd(colorName: string, deltaKg: number, lotNumber?: stri
     [deltaKg, colorName]
   )
   if (rows.length === 0) return
+  // ใช้วันที่ผลิตจริง (noon BKK) เป็น created_at เพื่อให้ประวัติสต็อคตรงกับ foy-line
+  const logAt = sessionDate
+    ? new Date(`${sessionDate}T12:00:00+07:00`).toISOString()
+    : new Date().toISOString()
   await pool.query(
-    `INSERT INTO paper_stock_log (paper_stock_id, action, qty, lot_number) VALUES ($1, 'foy_add', $2, $3)`,
-    [rows[0].id, deltaKg, lotNumber ?? null]
+    `INSERT INTO paper_stock_log (paper_stock_id, action, qty, lot_number, created_at) VALUES ($1, 'foy_add', $2, $3, $4)`,
+    [rows[0].id, deltaKg, lotNumber ?? null, logAt]
   )
   // Sync total to catalog
   const { rows: tot } = await pool.query(
@@ -128,9 +132,8 @@ export async function PATCH(req: NextRequest) {
   const syncedKg = cur[0]?.synced_kg ?? 0
 
   // Compute new sessions total
-  const newSessions: { kg?: number }[] = b.sessions ?? []
+  const newSessions: { kg?: number; date?: string }[] = b.sessions ?? []
   const newTotal = sessionsTotal(newSessions)
-  const delta = newTotal - syncedKg
 
   // Update row
   await pool.query(`
@@ -161,15 +164,27 @@ export async function PATCH(req: NextRequest) {
 
   // Sync to stock only when explicitly requested (syncStock: true)
   const syncStock: boolean = b.syncStock ?? false
-  if (syncStock && delta > 0 && b.color_name) {
-    await syncStockAdd(b.color_name, delta, b.lot_number ?? null)
+  if (syncStock && newTotal > syncedKg && b.color_name) {
+    // บันทึกแยกทีละ session พร้อมวันที่ผลิตจริงของแต่ละ session
+    let cumulative = 0
+    for (const sess of newSessions) {
+      const sessKg = Number(sess?.kg) || 0
+      if (!sessKg) continue
+      cumulative += sessKg
+      if (cumulative <= syncedKg) continue  // session นี้ sync ไปแล้ว
+      const alreadyLogged = Math.max(0, syncedKg - (cumulative - sessKg))
+      const newKg = sessKg - alreadyLogged
+      if (newKg > 0) {
+        await syncStockAdd(b.color_name, newKg, b.lot_number ?? null, sess.date ?? null)
+      }
+    }
     await pool.query(
       `UPDATE foy_production SET synced_kg = $1 WHERE id = $2`,
       [newTotal, b.id]
     )
   }
 
-  return NextResponse.json({ ok: true, synced_kg: syncStock && delta > 0 ? newTotal : syncedKg })
+  return NextResponse.json({ ok: true, synced_kg: syncStock && newTotal > syncedKg ? newTotal : syncedKg })
 }
 
 export async function DELETE(req: NextRequest) {
