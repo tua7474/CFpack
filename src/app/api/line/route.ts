@@ -2616,7 +2616,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
   console.error('[handleText] received:', JSON.stringify(cleanText), 'source:', source?.type)
   if (cleanText.includes('สรุปยอดสต็อค') || cleanText.includes('สรุปยอดสต้อค') ||
       cleanText.includes('นับสต็อค') || cleanText.includes('นับสต้อค') ||
-      cleanText.includes('สต็อค') || cleanText.includes('สต้อค') ||
+      cleanText === 'สต็อค' || cleanText === 'สต้อค' ||
       t.includes('stock')) {
     await ensureTable()
 
