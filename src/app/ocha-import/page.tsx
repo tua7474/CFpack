@@ -268,6 +268,7 @@ export default function OchaImportPage() {
         <Link href="/branch-stock"   className={tabCls}>🏬 สต็อคสาขา</Link>
         <Link href="/branch-foy-stock" className={tabCls}>🌿 สต็อคฝอยสาขา</Link>
         <span className="inline-block px-4 py-3 text-sm font-medium border-b-2 border-gray-500 text-green-400 bg-green-50 whitespace-nowrap">📊 นำเข้า Ocha</span>
+        <Link href="/retail-prices" className="inline-block px-4 py-3 text-sm font-medium text-gray-500 hover:text-green-400 hover:bg-green-50 transition-colors whitespace-nowrap">🏷️ ราคาขายปลีก</Link>
       </div>
 
       <main className="p-4 max-w-4xl mx-auto">
