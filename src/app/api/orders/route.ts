@@ -532,13 +532,23 @@ export async function POST(request: Request) {
   await pool.query(`ALTER TABLE booking_orders ADD COLUMN IF NOT EXISTS branch_id INT`).catch(() => {})
   await pool.query(`ALTER TABLE booking_orders ADD COLUMN IF NOT EXISTS withdrawal_type_id INT`).catch(() => {})
 
+  // Fallback: ถ้าไม่มี branch_id แต่มี branch_name → lookup จาก branches table
+  let resolvedBranchId: number | null = branch_id ?? null
+  if (!resolvedBranchId && branch_name) {
+    const { rows: branchRows } = await pool.query(
+      `SELECT id FROM branches WHERE name = $1 LIMIT 1`,
+      [branch_name]
+    )
+    if (branchRows.length > 0) resolvedBranchId = branchRows[0].id
+  }
+
   let order_no = genOrderNo()
 
   try {
     const { rows } = await pool.query(
       `INSERT INTO booking_orders (order_no, total_amount, quantities, branch_id, source_type, vehicle_type, branch_name, foy_quantities, foy_item_quantities, withdrawal_type_id, priorities, nv_total, v_total, coupon_amount, coupon_col)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
-      [order_no, total_amount, JSON.stringify(quantities), branch_id ?? null, source_type ?? null, vehicle_type ?? null, branch_name ?? null,
+      [order_no, total_amount, JSON.stringify(quantities), resolvedBranchId, source_type ?? null, vehicle_type ?? null, branch_name ?? null,
        JSON.stringify(foy_quantities ?? {}), JSON.stringify(foy_item_quantities ?? {}), withdrawal_type_id ?? null, JSON.stringify(priorities ?? {}),
        nv_total ?? null, v_total ?? null, coupon_amount ?? 0, coupon_col ?? null]
     )
@@ -551,7 +561,7 @@ export async function POST(request: Request) {
       const { rows } = await pool.query(
         `INSERT INTO booking_orders (order_no, total_amount, quantities, branch_id, source_type, vehicle_type, branch_name, foy_quantities, foy_item_quantities, withdrawal_type_id, priorities, nv_total, v_total, coupon_amount, coupon_col)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
-        [order_no, total_amount, JSON.stringify(quantities), branch_id ?? null, source_type ?? null, vehicle_type ?? null, branch_name ?? null,
+        [order_no, total_amount, JSON.stringify(quantities), resolvedBranchId, source_type ?? null, vehicle_type ?? null, branch_name ?? null,
          JSON.stringify(foy_quantities ?? {}), JSON.stringify(foy_item_quantities ?? {}), withdrawal_type_id ?? null, JSON.stringify(priorities ?? {}),
          nv_total ?? null, v_total ?? null, coupon_amount ?? 0, coupon_col ?? null]
       )
