@@ -2300,8 +2300,9 @@ async function handleText(text: string, userId: string, replyToken: string, sour
   const numVal = parseFloat(text.trim())
   if (!isNaN(numVal) && numVal > 0 && /^\d+(\.\d+)?$/.test(text.trim())) {
     if (inputState && (!inputState.type || inputState.type === 'product_qty')) {
+      // สถานะค้างจากระบบจองเก่า — ล้างทิ้งเงียบ ๆ ไม่ตอบ
       await setInputState(userId, null)
-      return reply(replyToken, [OLD_BOOKING_CLOSED_MSG])
+      return
     }
   }
 
@@ -2942,12 +2943,9 @@ async function handleText(text: string, userId: string, replyToken: string, sour
       }
     }])
   }
-  if (['สรุป', 'ยืนยัน', 'confirm', 'c', 'summary'].includes(t)) {
-    return reply(replyToken, [OLD_BOOKING_CLOSED_MSG])
-  }
-  if (['ล้าง', 'clear', 'reset', 'ลบทั้งหมด'].includes(t)) {
-    await saveOrder(userId, {})
-    return reply(replyToken, [OLD_BOOKING_CLOSED_MSG])
+  // คำสั่งของระบบจองเก่าในแชต — ปิดแล้ว ไม่ตอบอะไร
+  if (['สรุป', 'ยืนยัน', 'confirm', 'c', 'summary', 'ล้าง', 'clear', 'reset', 'ลบทั้งหมด'].includes(t)) {
+    return
   }
 
   // Old commands still work
