@@ -1476,98 +1476,29 @@ async function handlePostback(data: string, userId: string, replyToken: string, 
 
   // MENU
   if (data === 'M') {
-    return reply(replyToken, [await mainMenu(userId)])
+    return reply(replyToken, [OLD_BOOKING_CLOSED_MSG])
   }
 
   // CONFIRM
   if (data === 'C') {
-    return reply(replyToken, [await summaryView(userId)])
+    return reply(replyToken, [OLD_BOOKING_CLOSED_MSG])
   }
 
   // CLEAR
   if (data === 'CLEAR') {
     await saveOrder(userId, {})
-    return reply(replyToken, [
-      { type: 'text', text: '🗑 ล้างรายการทั้งหมดแล้วครับ' },
-      await mainMenu(userId)
-    ])
+    return reply(replyToken, [OLD_BOOKING_CLOSED_MSG])
   }
 
   // IMAGE
   if (data === 'IMG') {
-    const imageUrl = `${BASE_URL}/api/line/image?userId=${encodeURIComponent(userId)}&t=${Date.now()}`
-    return reply(replyToken, [
-      {
-        type: 'image',
-        originalContentUrl: imageUrl,
-        previewImageUrl: imageUrl,
-      }
-    ])
+    return reply(replyToken, [OLD_BOOKING_CLOSED_MSG])
   }
 
   // SECTION: S:{n}
-  if (data.startsWith('S:')) {
-    const sec = parseInt(data.split(':')[1])
-    return reply(replyToken, [await sectionMenu(sec, userId)])
-  }
-
-  // SUBGROUP: SG:{sec}:{sg}:{page}
-  if (data.startsWith('SG:')) {
-    const [, sec, sg, pg] = data.split(':').map(Number)
-    return reply(replyToken, [await productsView(sec, sg, pg, userId)])
-  }
-
-  // ADD: A:{id}:{qty}
-  if (data.startsWith('A:')) {
-    const [, idStr, qtyStr] = data.split(':')
-    const id  = Number(idStr)
-    const add = Number(qtyStr)
-    const order = await getOrder(userId)
-    order[id]   = (order[id] ?? 0) + add
-    await saveOrder(userId, order)
-
-    // Find which page this product is on and refresh
-    const { rows } = await pool.query(
-      'SELECT section_order, subgroup_order FROM booking_products WHERE id=$1', [id])
-    if (rows[0]) {
-      const { section_order: sec, subgroup_order: sg } = rows[0]
-      const allProds = await getProducts(sec, sg)
-      const idx  = allProds.findIndex(p => p.id === id)
-      const page = Math.floor(idx / PAGE_SIZE)
-      return reply(replyToken, [await productsView(sec, sg, page, userId)])
-    }
-    return reply(replyToken, [{ type: 'text', text: `✅ เพิ่ม ${add} ชิ้นแล้ว` }])
-  }
-
-  // RESET: R:{id}
-  if (data.startsWith('R:')) {
-    const id    = Number(data.split(':')[1])
-    const order = await getOrder(userId)
-    delete order[id]
-    await saveOrder(userId, order)
-    // Reply with simple text — don't push new Flex
-    return reply(replyToken, [{ type: 'text', text: '✕ รีเซ็ตจำนวนสินค้าแล้วครับ' }])
-  }
-
-  // QUERY INPUT: QI:{id}:{sec}:{sg}:{page}
-  if (data.startsWith('QI:')) {
-    const [, idStr, secStr, sgStr, pageStr] = data.split(':')
-    const id = Number(idStr)
-    const { rows } = await pool.query(
-      'SELECT product_name, unit_price FROM booking_products WHERE id=$1', [id])
-    if (!rows[0]) return reply(replyToken, [{ type: 'text', text: 'ไม่พบสินค้า' }])
-    const { product_name, unit_price } = rows[0]
-
-    // Store input state
-    await setInputState(userId, {
-      id, name: product_name, price: unit_price,
-      sec: Number(secStr), sg: Number(sgStr), page: Number(pageStr)
-    })
-
-    return reply(replyToken, [{
-      type: 'text',
-      text: `⌨️ กรอกจำนวน:\n"${product_name}"\nราคา ฿${fmt(unit_price)} / ชิ้น\n\nพิมพ์จำนวนที่ต้องการ (ตัวเลขเท่านั้น):`
-    }])
+  if (data.startsWith('S:') || data.startsWith('SG:') || data.startsWith('A:') ||
+      data.startsWith('R:') || data.startsWith('QI:')) {
+    return reply(replyToken, [OLD_BOOKING_CLOSED_MSG])
   }
 
   // HOLD_ORDER:{orderNo}:{reason} — admin พักบิล
@@ -2369,17 +2300,8 @@ async function handleText(text: string, userId: string, replyToken: string, sour
   const numVal = parseFloat(text.trim())
   if (!isNaN(numVal) && numVal > 0 && /^\d+(\.\d+)?$/.test(text.trim())) {
     if (inputState && (!inputState.type || inputState.type === 'product_qty')) {
-      const state = inputState
-      const qty = Math.round(numVal)
-      const order = await getOrder(userId)
-      order[state.id] = qty
-      await saveOrder(userId, order)
       await setInputState(userId, null)
-      const total = qty * state.price
-      return reply(replyToken, [{
-        type: 'text',
-        text: `✅ บันทึกแล้วครับ\n${state.name}\n× ${qty} ชิ้น = ฿${fmt(total)}\n\nกรอกสินค้าถัดไปได้เลย หรือกด ✅ ยืนยันและกลับ เพื่อกลับหน้าหมวด`
-      }])
+      return reply(replyToken, [OLD_BOOKING_CLOSED_MSG])
     }
   }
 
@@ -2917,7 +2839,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
     const ordersUrl = `${BASE_URL}/orders`
     const summaryAction = branchId
       ? { type: 'uri', uri: `${ordersUrl}?branch_id=${branchId}` }
-      : { type: 'postback', data: 'C', displayText: 'สรุปยอด' }
+      : { type: 'uri', uri: ordersUrl }
 
     const threeButtons = {
       type: 'box', layout: 'horizontal', spacing: 'sm',
@@ -3021,11 +2943,11 @@ async function handleText(text: string, userId: string, replyToken: string, sour
     }])
   }
   if (['สรุป', 'ยืนยัน', 'confirm', 'c', 'summary'].includes(t)) {
-    return reply(replyToken, [await summaryView(userId)])
+    return reply(replyToken, [OLD_BOOKING_CLOSED_MSG])
   }
   if (['ล้าง', 'clear', 'reset', 'ลบทั้งหมด'].includes(t)) {
     await saveOrder(userId, {})
-    return reply(replyToken, [{ type: 'text', text: '🗑 ล้างรายการแล้วครับ' }])
+    return reply(replyToken, [OLD_BOOKING_CLOSED_MSG])
   }
 
   // Old commands still work
@@ -3053,6 +2975,13 @@ async function handleText(text: string, userId: string, replyToken: string, sour
 interface SlipRow {
   id: number; amount: string | number; account_name: string | null
   slip_date: Date | string; created_at: Date | string
+}
+
+// ระบบจองแบบเก่าในแชต LINE (กดเลือกสินค้าทีละรายการ) ปิดแล้ว ธ.ค. 2026 — ใช้ฟอร์มใบจองบนเว็บ (/booking2) แทน
+// โค้ดเดิม (mainMenu, sectionMenu, productsView, summaryView) ยังเก็บไว้ เผื่อต้องเปิดกลับ
+const OLD_BOOKING_CLOSED_MSG = {
+  type: 'text',
+  text: '📝 ระบบจองในแชตปิดใช้งานแล้วครับ\nพิมพ์คำว่า "ใบจอง" เพื่อเปิดฟอร์มใบจองสินค้า',
 }
 
 function buildBookingOpenCard(branchName: string, bookingUrl: string): object {

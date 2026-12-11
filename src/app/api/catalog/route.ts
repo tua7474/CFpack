@@ -55,9 +55,13 @@ const CATALOG_GROUP_TO_BOOKING: Record<string, {
   'กล่อง5ชั้น':                          { section_order: 6, section_name: 'ซองกันกระแทก',   is_vat_included: false, subgroup_order: 10, subgroup_name: 'กล่อง5ชั้น' },
 }
 
+// ระบบจองเก่าในแชต LINE ปิดแล้ว (ธ.ค. 2026) — เปลี่ยนเป็น true ถ้าเปิดกลับ
+const SYNC_OLD_LINE_BOOKING = false
+
 // ── Booking sync helpers ──────────────────────────────────────────────────────
 
 async function syncNewToBooking(group_name: string, product_name: string, price: number | null) {
+  if (!SYNC_OLD_LINE_BOOKING) return  // ระบบจองเก่าในแชต LINE ปิดแล้ว — ไม่ต้องอัปเดตรายการเก่า
   const info = CATALOG_GROUP_TO_BOOKING[group_name]
   if (!info || price === null || price === undefined) return
   const { rows: ex } = await pool.query(
@@ -78,6 +82,7 @@ async function syncNewToBooking(group_name: string, product_name: string, price:
 }
 
 async function syncPriceToBooking(product_name: string, price: number) {
+  if (!SYNC_OLD_LINE_BOOKING) return  // ระบบจองเก่าในแชต LINE ปิดแล้ว — ไม่ต้องอัปเดตรายการเก่า
   await pool.query(
     `UPDATE booking_products SET unit_price=$1 WHERE product_name=$2`,
     [price, product_name]
@@ -85,6 +90,7 @@ async function syncPriceToBooking(product_name: string, price: number) {
 }
 
 async function syncNameToBooking(old_name: string, new_name: string) {
+  if (!SYNC_OLD_LINE_BOOKING) return  // ระบบจองเก่าในแชต LINE ปิดแล้ว — ไม่ต้องอัปเดตรายการเก่า
   await pool.query(
     `UPDATE booking_products SET product_name=$1 WHERE product_name=$2`,
     [new_name, old_name]
