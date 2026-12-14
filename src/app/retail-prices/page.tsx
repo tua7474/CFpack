@@ -7,7 +7,7 @@ import * as XLSX from 'xlsx'
 // ── Types ────────────────────────────────────────────────────────────────────
 interface Product { id: number; group_name: string; product_name: string; show_in_booking: boolean }
 interface PriceRow { product_id: number; kind: string; min_qty: number; unit_price: number }
-interface Info { product_id: number; unit: string | null; ship_group: string | null; brochure_name: string | null }
+interface Info { product_id: number; unit: string | null; ship_group: string | null; brochure_name: string | null; show_on_web: boolean }
 interface SetItem { set_product_id: number; component_product_id: number; qty: number }
 interface ApiData {
   products: Product[]; prices: PriceRow[]; info: Info[]; sets: SetItem[]
@@ -119,6 +119,17 @@ export default function RetailPricesPage() {
     const j = await res.json()
     if (!res.ok) { flash(j.error ?? 'บันทึกไม่สำเร็จ', false); return }
     flash('บันทึกราคาแล้ว'); setEditing(null); load()
+  }
+
+  // ── เปิด/ปิด แสดงบนเว็บ ──
+  async function toggleWeb(p: Product, on: boolean) {
+    const res = await fetch('/api/retail-prices', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ product_id: p.id, show_on_web: on }),
+    })
+    if (!res.ok) { flash('บันทึกไม่สำเร็จ', false); return }
+    flash(on ? `แสดง ${p.product_name} บนเว็บแล้ว` : `ซ่อน ${p.product_name} จากเว็บแล้ว`)
+    load()
   }
 
   // ── นำเข้าราคาโบรชัวร์ (ครั้งเดียว) ──
@@ -315,8 +326,12 @@ export default function RetailPricesPage() {
                                   : 'ขายแยกชิ้น'}
                               </div>}
                             </td>
-                            <td className="px-2 py-2 w-28 text-[12px] text-gray-500">
-                              {ki === 0 && <>{info?.unit && <div>หน่วย: {info.unit}</div>}{info?.ship_group && <div>ส่ง: {info.ship_group}</div>}</>}
+                            <td className="px-2 py-2 w-32 text-[12px] text-gray-500">
+                              {ki === 0 && <>{info?.unit && <div>หน่วย: {info.unit}</div>}{info?.ship_group && <div>ส่ง: {info.ship_group}</div>}
+                                <label className={`mt-1 inline-flex items-center gap-1 cursor-pointer font-semibold ${info?.show_on_web === false ? 'text-red-500' : 'text-green-600'}`}>
+                                  <input type="checkbox" checked={info?.show_on_web !== false} onChange={e => toggleWeb(p, e.target.checked)} />
+                                  {info?.show_on_web === false ? 'ซ่อนจากเว็บ' : 'แสดงบนเว็บ'}
+                                </label></>}
                             </td>
                             <td className="px-2 py-2">
                               {!isEdit ? tierText(priceMap.get(`${p.id}|${kind}`)) : (

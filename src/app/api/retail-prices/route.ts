@@ -34,6 +34,7 @@ async function ensureTables() {
       updated_at     TIMESTAMP NOT NULL DEFAULT NOW()
     )
   `)
+  await pool.query(`ALTER TABLE retail_product_info ADD COLUMN IF NOT EXISTS show_on_web BOOLEAN NOT NULL DEFAULT true`)
   await pool.query(`
     CREATE TABLE IF NOT EXISTS retail_set_items (
       set_product_id        INT NOT NULL REFERENCES products_catalog(id) ON DELETE CASCADE,
@@ -60,7 +61,7 @@ export async function GET() {
         ORDER BY group_name, sort_order, id`, [FOY_GROUPS]),
     pool.query(`SELECT product_id, kind, min_qty::float AS min_qty, unit_price::float AS unit_price
                   FROM retail_prices ORDER BY product_id, kind, min_qty`),
-    pool.query(`SELECT product_id, unit, ship_group, brochure_name FROM retail_product_info`),
+    pool.query(`SELECT product_id, unit, ship_group, brochure_name, show_on_web FROM retail_product_info`),
     pool.query(`SELECT set_product_id, component_product_id, qty::float AS qty FROM retail_set_items`),
     getMeta('seed_imported'),
     getMeta('renames_applied'),
@@ -81,7 +82,7 @@ export async function PUT(req: NextRequest) {
   await ensureTables()
   const body = await req.json() as {
     product_id: number; kind?: string; tiers?: Tier[]
-    unit?: string; ship_group?: string
+    unit?: string; ship_group?: string; show_on_web?: boolean
   }
   const productId = Number(body.product_id)
   if (!productId) return NextResponse.json({ error: 'ไม่มีรหัสสินค้า' }, { status: 400 })
@@ -102,6 +103,12 @@ export async function PUT(req: NextRequest) {
           `INSERT INTO retail_prices (product_id, kind, min_qty, unit_price) VALUES ($1,$2,$3,$4)`,
           [productId, kind, t.min_qty, t.unit_price])
       }
+    }
+    if (body.show_on_web !== undefined) {
+      await client.query(
+        `INSERT INTO retail_product_info (product_id, show_on_web) VALUES ($1,$2)
+         ON CONFLICT (product_id) DO UPDATE SET show_on_web = $2, updated_at = NOW()`,
+        [productId, !!body.show_on_web])
     }
     if (body.unit !== undefined || body.ship_group !== undefined) {
       await client.query(
