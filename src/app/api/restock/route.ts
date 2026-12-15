@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { guard } from '@/lib/auth'
 import pool from '@/lib/db'
 
 // ── Ensure table ──────────────────────────────────────────────────────────────
@@ -27,7 +28,9 @@ async function ensureTable() {
 
 // ── GET — list entries with items ─────────────────────────────────────────────
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   try {
     await ensureTable()
     const { rows: entries } = await pool.query(`
@@ -55,6 +58,8 @@ export async function GET() {
 // ── POST — create entry ───────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   try {
     await ensureTable()
     const { scanned_at, notes, raw_text, items } = await req.json()
@@ -90,6 +95,8 @@ export async function POST(req: NextRequest) {
 // ── PATCH — update entry or item ──────────────────────────────────────────────
 
 export async function PATCH(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   try {
     const body = await req.json()
 
@@ -150,6 +157,8 @@ export async function PATCH(req: NextRequest) {
 // ── DELETE — delete entry ─────────────────────────────────────────────────────
 
 export async function DELETE(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   try {
     const { id } = await req.json()
     await pool.query(`DELETE FROM restock_entries WHERE id=$1`, [id])

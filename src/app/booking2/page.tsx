@@ -1327,6 +1327,9 @@ function Booking2Inner() {
         body: JSON.stringify({ code }),
       })
       if (!res.ok) {
+        const d = await res.json().catch(() => ({}))
+        // แอดมินต้องเข้าด้วย OTP ทาง LINE
+        if (d.admin_login) { window.location.href = '/admin-login?next=' + encodeURIComponent(window.location.pathname + window.location.search); return }
         setCodeError('รหัสไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง')
         setCodeLoading(false)
         return

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { guard } from '@/lib/auth'
 import pool from '@/lib/db'
 
 const CREATE = `
@@ -71,7 +72,9 @@ async function syncStockAdd(colorName: string, deltaKg: number, lotNumber?: stri
   )
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   await ensureSchema()
   const { rows } = await pool.query(`
     SELECT id,
@@ -93,6 +96,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   await ensureSchema()
   const b = await req.json()
   const { rows } = await pool.query(`
@@ -114,6 +119,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   await ensureSchema()
   const b = await req.json()
   if (!b.id) return NextResponse.json({ error: 'id required' }, { status: 400 })
@@ -188,6 +195,8 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   const { id } = await req.json()
   await pool.query('DELETE FROM foy_production WHERE id=$1', [id])
   return NextResponse.json({ ok: true })

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { guard } from '@/lib/auth'
 import pool from '@/lib/db'
 import seed from '@/data/retail-seed.json'
 
@@ -52,7 +53,9 @@ async function getMeta(key: string) {
 }
 
 // ── GET ──────────────────────────────────────────────────────────────────────
-export async function GET() {
+export async function GET(req: NextRequest) {
+  // สิทธิ์: แอดมินหรือผู้จัดการ
+  const denied = await guard(req as NextRequest, 'staff'); if (denied) return denied
   await ensureTables()
   const [prod, prices, info, sets, seedDone, renamesDone] = await Promise.all([
     pool.query(
@@ -79,6 +82,8 @@ export async function GET() {
 
 // ── PUT — บันทึกระดับราคาของสินค้า 1 ตัว ─────────────────────────────────────
 export async function PUT(req: NextRequest) {
+  // สิทธิ์: แอดมินหรือผู้จัดการ
+  const denied = await guard(req as NextRequest, 'staff'); if (denied) return denied
   await ensureTables()
   const body = await req.json() as {
     product_id: number; kind?: string; tiers?: Tier[]
@@ -131,6 +136,8 @@ export async function PUT(req: NextRequest) {
 
 // ── POST — งานครั้งเดียว: นำเข้าราคาโบรชัวร์ / ดูและเปลี่ยนชื่อสินค้า ──────────
 export async function POST(req: NextRequest) {
+  // สิทธิ์: แอดมินหรือผู้จัดการ
+  const denied = await guard(req as NextRequest, 'staff'); if (denied) return denied
   await ensureTables()
   const body = await req.json() as {
     action: string

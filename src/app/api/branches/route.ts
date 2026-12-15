@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import pool from '@/lib/db'
+import { getAdmin, guard } from '@/lib/auth'
 
 // ── Ensure tables ─────────────────────────────────────────────────────────────
 
@@ -48,9 +49,11 @@ export async function ensureTables() {
 
 // ── GET — list all branches with phone numbers + pending count ────────────────
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     await ensureTables()
+    // รหัสล็อกอินและ LINE ID ส่งให้เฉพาะแอดมินที่ล็อกอิน OTP แล้ว (หน้าใบจองใช้แค่ชื่อ สี และแผนที่)
+    const isAdmin = !!(await getAdmin(req))
     const { rows: branches } = await pool.query(`SELECT id, name, color_group, map_url, lat::float, lng::float, created_at FROM branches ORDER BY name`)
     const { rows: phones }   = await pool.query(`SELECT id, branch_id, phone, is_admin, is_manager, allowed_pages, line_user_id FROM branch_phones ORDER BY branch_id, id`)
     const { rows: counts }   = await pool.query(`
@@ -63,7 +66,7 @@ export async function GET() {
 
     const result = branches.map(b => ({
       ...b,
-      phones: phones.filter(p => p.branch_id === b.id),
+      phones: isAdmin ? phones.filter(p => p.branch_id === b.id) : [],
       pending_count: countMap[b.id] ?? 0,
     }))
     return NextResponse.json(result)
@@ -76,6 +79,8 @@ export async function GET() {
 // ── POST — create branch ──────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
+  // แก้ข้อมูลสาขาและรหัสล็อกอิน: แอดมินเท่านั้น
+  const denied = await guard(req, 'admin'); if (denied) return denied
   try {
     await ensureTables()
     const { name, color_group } = await req.json()
@@ -94,6 +99,8 @@ export async function POST(req: NextRequest) {
 // ── PATCH — update branch name / add phone / remove phone ─────────────────────
 
 export async function PATCH(req: NextRequest) {
+  // แก้ข้อมูลสาขาและรหัสล็อกอิน: แอดมินเท่านั้น
+  const denied = await guard(req, 'admin'); if (denied) return denied
   try {
     const body = await req.json()
 
@@ -156,6 +163,8 @@ export async function PATCH(req: NextRequest) {
 // ── DELETE — delete branch ────────────────────────────────────────────────────
 
 export async function DELETE(req: NextRequest) {
+  // แก้ข้อมูลสาขาและรหัสล็อกอิน: แอดมินเท่านั้น
+  const denied = await guard(req, 'admin'); if (denied) return denied
   try {
     const { id } = await req.json()
     await pool.query(`DELETE FROM booking_orders WHERE branch_id=$1`, [id])

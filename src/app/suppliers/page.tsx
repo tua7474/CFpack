@@ -17,7 +17,7 @@ interface Supplier {
   month_total: number
 }
 
-interface SessionInfo { branch_name: string; phone: string; is_admin: boolean }
+interface SessionInfo { branch_name: string; phone: string; is_admin: boolean; is_manager?: boolean }
 
 export default function SuppliersPage() {
   const router = useRouter()
@@ -35,7 +35,8 @@ export default function SuppliersPage() {
       const s = localStorage.getItem('branch_session')
       if (s) {
         const parsed: SessionInfo = JSON.parse(s)
-        if (!parsed.is_admin) { window.location.replace('/booking2'); return }
+        // ผู้จัดการใช้หน้านี้ได้ทุกปุ่มเหมือนแอดมิน
+        if (!parsed.is_admin && !parsed.is_manager) { window.location.replace('/booking2'); return }
         setSession(parsed)
       }
     } catch { /* ignore */ }

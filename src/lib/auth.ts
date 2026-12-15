@@ -51,3 +51,46 @@ export async function getAdmin(req: NextRequest): Promise<string | null> {
 }
 
 export const UNAUTHORIZED = () => NextResponse.json({ error: 'admin_login_required' }, { status: 401 })
+
+// ── บัตรผ่านผู้จัดการ ─────────────────────────────────────────────────────────
+// ออกให้ตอนผู้จัดการล็อกอินด้วยรหัส (ลงลายเซ็น ปลอมไม่ได้) ใช้เปิดหน้า ใบPO / PO / ราคาขายปลีก / ซัพพลายเออร์
+const MGR_COOKIE = 'cf_mgr'
+export function setManagerCookie(res: NextResponse, phoneId: number) {
+  const payload = Buffer.from(JSON.stringify({ i: phoneId, e: Date.now() + MAX_AGE * 1000 })).toString('base64url')
+  res.cookies.set(MGR_COOKIE, `${payload}.${sign('mgr:' + payload)}`, {
+    httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: MAX_AGE,
+  })
+}
+export function clearManagerCookie(res: NextResponse) {
+  res.cookies.set(MGR_COOKIE, '', { httpOnly: true, path: '/', maxAge: 0 })
+}
+async function getManager(req: NextRequest): Promise<number | null> {
+  const v = req.cookies.get(MGR_COOKIE)?.value
+  if (!v) return null
+  const [payload, sig] = v.split('.')
+  if (!payload || !sig) return null
+  const a = Buffer.from(sig), b = Buffer.from(sign('mgr:' + payload))
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null
+  try {
+    const d = JSON.parse(Buffer.from(payload, 'base64url').toString())
+    if (typeof d.e !== 'number' || d.e < Date.now()) return null
+    // ถ้าถูกลบรหัสหรือเปลี่ยนตำแหน่งแล้ว บัตรผ่านใช้ไม่ได้ทันที
+    const { rows } = await pool.query(`SELECT 1 FROM branch_phones WHERE id=$1 AND is_manager=true LIMIT 1`, [Number(d.i)])
+    return rows[0] ? Number(d.i) : null
+  } catch { return null }
+}
+
+// สิทธิ์ของคำขอนี้: 'admin' | 'manager' | null
+export async function getStaffRole(req: NextRequest): Promise<'admin' | 'manager' | null> {
+  if (await getAdmin(req)) return 'admin'
+  if (await getManager(req)) return 'manager'
+  return null
+}
+
+// ใช้ที่หัวข้อมูลเบื้องหลัง: level 'admin' = แอดมินเท่านั้น, 'staff' = แอดมินหรือผู้จัดการ
+export async function guard(req: NextRequest, level: 'admin' | 'staff'): Promise<NextResponse | null> {
+  const role = await getStaffRole(req)
+  if (role === 'admin') return null
+  if (level === 'staff' && role === 'manager') return null
+  return NextResponse.json({ error: 'login_required' }, { status: 401 })
+}

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { guard } from '@/lib/auth'
 import pool from '@/lib/db'
 import * as XLSX from 'xlsx'
 
@@ -77,7 +78,9 @@ function parseOchaXlsx(buffer: Buffer): ParsedFile {
 
 // ── GET ───────────────────────────────────────────────────────────────────────
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   await ensureTables()
   const [mappings, imports, products, branches] = await Promise.all([
     pool.query(`
@@ -107,6 +110,8 @@ export async function GET() {
 // ── POST ──────────────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   await ensureTables()
   const ct = req.headers.get('content-type') ?? ''
 
@@ -243,6 +248,8 @@ export async function POST(req: NextRequest) {
 // ── DELETE — rollback ─────────────────────────────────────────────────────────
 
 export async function DELETE(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   await ensureTables()
   const { import_id } = await req.json()
 

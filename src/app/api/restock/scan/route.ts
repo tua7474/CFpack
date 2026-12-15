@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { guard } from '@/lib/auth'
 
 // POST { image_base64: string, mime_type: string }
 // Returns { items: [{product_name, quantity, unit}], raw_text: string }
 
 export async function POST(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   try {
     const { image_base64, mime_type } = await req.json()
     if (!image_base64) return NextResponse.json({ error: 'image_base64 required' }, { status: 400 })

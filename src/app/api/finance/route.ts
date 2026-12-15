@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { guard } from '@/lib/auth'
 import pool from '@/lib/db'
 
 function todayBkk(): Date {
@@ -46,6 +47,8 @@ export interface BranchFinanceRow {
 }
 
 export async function GET(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   await ensureFeeTable()
   const url    = new URL(req.url)
   const period = url.searchParams.get('period') ?? 'month'

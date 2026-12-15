@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { guard } from '@/lib/auth'
 import pool from '@/lib/db'
 
 async function ensureTable() {
@@ -15,7 +16,9 @@ async function ensureTable() {
 }
 
 // GET — return paper_stock items, branches (with color_group), and all stock entries
-export async function GET() {
+export async function GET(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   await ensureTable()
   const [itemRows, branchRows, stockRows, lastUpdRows] = await Promise.all([
     pool.query(`SELECT id, category, model_name, color_name FROM paper_stock ORDER BY category, model_name, color_name`),
@@ -35,6 +38,8 @@ export async function GET() {
 
 // PATCH — upsert one cell
 export async function PATCH(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   try {
     await ensureTable()
     const { branch_id, paper_stock_id, quantity } = await req.json()

@@ -46,7 +46,9 @@ export default function RetailPricesPage() {
   useEffect(() => {
     try {
       const s = localStorage.getItem('branch_session')
-      if (s && !JSON.parse(s).is_admin) window.location.replace('/booking2')
+      // ผู้จัดการใช้หน้านี้ได้ทุกปุ่มเหมือนแอดมิน
+      const ss = s ? JSON.parse(s) : null
+      if (ss && !ss.is_admin && !ss.is_manager) window.location.replace('/booking2')
     } catch { /* ignore */ }
   }, [])
 

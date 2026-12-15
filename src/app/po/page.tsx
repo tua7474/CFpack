@@ -308,7 +308,8 @@ function POInner() {
       const bs = localStorage.getItem('branch_session')
       if (bs) {
         const s = JSON.parse(bs)
-        if (!s?.is_admin) { window.location.replace('/'); return }
+        // ผู้จัดการใช้หน้านี้ได้ทุกปุ่มเหมือนแอดมิน
+        if (!s?.is_admin && !s?.is_manager) { window.location.replace('/booking2'); return }
       } else {
         window.location.replace('/')
         return

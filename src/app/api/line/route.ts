@@ -438,8 +438,8 @@ async function getLineDisplayName(userId: string, source?: Record<string, string
 }
 
 async function isLineAdmin(userId: string, source?: Record<string, string>): Promise<boolean> {
-  const displayName = await getLineDisplayName(userId, source)
-  if (displayName === 'TUA74^^') return true
+  // ไม่เชื่อชื่อที่แสดงใน LINE (ใครก็ตั้งชื่อเลียนแบบได้) — เช็กจาก LINE ID ที่ผูกกับแอดมินเท่านั้น
+  void source
   const info = await getBranchFromLineUser(userId)
   return info?.is_admin === true
 }
@@ -2262,6 +2262,26 @@ async function handlePostback(data: string, userId: string, replyToken: string, 
 async function handleText(text: string, userId: string, replyToken: string, source?: Record<string, string>) {
   const t = text.trim().toLowerCase()
 
+  // ── รหัสเข้าสู่ระบบแอดมิน (OTP) ─────────────────────────────────────────────
+  // พิมพ์ "รหัส" คำเดียวในแชท 1:1 → ถ้า LINE นี้ผูกกับแอดมิน บอทตอบรหัส 6 หลัก (ตอบกลับ = ไม่กินโควตา LINE)
+  // พิมพ์ในกลุ่ม หรือไม่ใช่แอดมิน → เงียบ
+  if (t === 'รหัส') {
+    if (source?.type !== 'user') return
+    const { rows: adm } = await pool.query(
+      `SELECT id FROM branch_phones WHERE line_user_id=$1 AND is_admin=true ORDER BY id LIMIT 1`, [userId])
+    if (!adm[0]) return
+    const key = `pid:${adm[0].id}`
+    const { rows: recent } = await pool.query(
+      `SELECT COUNT(*)::int AS n FROM branch_otps WHERE phone=$1 AND created_at > NOW() - INTERVAL '10 minutes'`, [key])
+    if (recent[0].n >= 5) {
+      return reply(replyToken, [{ type: 'text', text: 'ขอรหัสบ่อยเกินไป กรุณารอ 10 นาทีแล้วลองใหม่' }])
+    }
+    await pool.query(`UPDATE branch_otps SET used=true WHERE phone=$1 AND used=false`, [key])
+    const code = String(crypto.randomInt(100000, 1000000))
+    await pool.query(`INSERT INTO branch_otps (phone, code, expires_at) VALUES ($1, $2, NOW() + INTERVAL '5 minutes')`, [key, code])
+    return reply(replyToken, [{ type: 'text', text: `🔐 รหัสเข้าสู่ระบบแอดมิน\n\n${code}\n\nใช้ได้ 5 นาที ใส่ที่หน้า /admin-login\nอย่าแจ้งรหัสนี้แก่ผู้อื่น` }])
+  }
+
   // Check input state first (slip_edit or product_qty)
   const inputState = await getInputState(userId)
 
@@ -2435,19 +2455,10 @@ async function handleText(text: string, userId: string, replyToken: string, sour
     return reply(replyToken, [{ type: 'text', text: info }])
   }
 
+  // ปิดแล้ว: เดิมใครรู้เบอร์แอดมินก็ผูก LINE ตัวเองเป็นแอดมินได้ — ตอนนี้ผูก LINE ID ได้ทางเดียว
+  // คือแอดมิน (ล็อกอิน OTP) ตั้งให้ในหน้า "สาขาและตัวแทน" (ให้พนักงานพิมพ์ "ไอดีฉัน" เพื่อดู ID ของตัวเอง)
   if (t.startsWith('ลงทะเบียน')) {
-    const phone = t.replace('ลงทะเบียน', '').trim().replace(/\D/g, '')
-    if (!phone) return reply(replyToken, [{ type: 'text', text: 'กรุณาระบุเบอร์โทร เช่น: ลงทะเบียน 0812345678' }])
-    try {
-      const { rows } = await pool.query(
-        `UPDATE branch_phones SET line_user_id=$1 WHERE phone=$2 AND is_admin=true RETURNING id`,
-        [userId, phone]
-      )
-      if (!rows[0]) return reply(replyToken, [{ type: 'text', text: `❌ ไม่พบเบอร์ ${phone} ในรายชื่อ Admin\nกรุณาให้ผู้ดูแลระบบเพิ่มเบอร์ของคุณก่อนครับ` }])
-      return reply(replyToken, [{ type: 'text', text: `✅ ลงทะเบียนสำเร็จ!\nเบอร์ ${phone} เชื่อมกับบัญชี LINE นี้แล้ว\nคุณจะได้รับ OTP ผ่าน LINE เมื่อต้องการยืนยันชำระเงินครับ` }])
-    } catch {
-      return reply(replyToken, [{ type: 'text', text: '❌ เกิดข้อผิดพลาด กรุณาลองใหม่' }])
-    }
+    return reply(replyToken, [{ type: 'text', text: 'คำสั่งนี้ปิดแล้ว\nพิมพ์ "ไอดีฉัน" แล้วส่ง ID ให้แอดมินตั้งในหน้า สาขาและตัวแทน' }])
   }
 
   if (['ไอดีฉัน', 'id ฉัน', 'myid', 'my id', 'lineid'].includes(t)) {

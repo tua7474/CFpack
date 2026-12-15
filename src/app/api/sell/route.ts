@@ -1,7 +1,10 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
+import { guard } from '@/lib/auth'
 import pool from '@/lib/db'
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(req as NextRequest, 'admin'); if (denied) return denied
   const { rows } = await pool.query(`
     SELECT
       s.id,
@@ -33,6 +36,8 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
+  // สิทธิ์: แอดมินเท่านั้น
+  const denied = await guard(request as NextRequest, 'admin'); if (denied) return denied
   const changes: { id: number; price: number }[] = await request.json()
   const client = await pool.connect()
   try {

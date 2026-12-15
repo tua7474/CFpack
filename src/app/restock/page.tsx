@@ -20,7 +20,7 @@ interface POOrder {
   delivery_point: string | null
 }
 
-interface SessionInfo { branch_name: string; phone: string; is_admin: boolean }
+interface SessionInfo { branch_name: string; phone: string; is_admin: boolean; is_manager?: boolean }
 
 function fmt(n: number) {
   return n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -51,7 +51,8 @@ export default function RestockPage() {
       const s = localStorage.getItem('branch_session')
       if (s) {
         const parsed: SessionInfo = JSON.parse(s)
-        if (!parsed.is_admin) { window.location.replace('/booking2'); return }
+        // ผู้จัดการใช้หน้านี้ได้ทุกปุ่มเหมือนแอดมิน
+        if (!parsed.is_admin && !parsed.is_manager) { window.location.replace('/booking2'); return }
         setSession(parsed)
       }
     } catch { /* ignore */ }
