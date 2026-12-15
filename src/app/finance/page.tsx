@@ -592,8 +592,24 @@ function StoreDeductModal({ branch, entries, onClose, onReload }: {
     [...entries].sort((a, b) => a.date.localeCompare(b.date))
   )
   const [toggling, setToggling] = useState<Set<number>>(new Set())
+  const [deleting, setDeleting] = useState<Set<number>>(new Set())
 
   const sorted = localEntries
+
+  const handleDelete = async (entry: SlipEntry) => {
+    if (!entry.slip_id) return
+    if (!confirm('ยืนยันลบสลิปนี้? ไม่สามารถกู้คืนได้')) return
+    const id = entry.slip_id
+    setDeleting(prev => new Set(prev).add(id))
+    await fetch('/api/slips', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    })
+    setDeleting(prev => { const n = new Set(prev); n.delete(id); return n })
+    onReload()
+    onClose()
+  }
 
   const handleToggle = async (entry: SlipEntry) => {
     if (!entry.slip_id) return
@@ -652,17 +668,28 @@ function StoreDeductModal({ branch, entries, onClose, onReload }: {
                     )}
                   </div>
                 </div>
-                <button
-                  onClick={() => handleToggle(e)}
-                  disabled={isLoading}
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded flex-shrink-0 transition-colors border disabled:opacity-40 ${
-                    isDeducted
-                      ? 'bg-gray-100 text-gray-500 hover:bg-gray-200 border-gray-300'
-                      : 'bg-green-100 text-green-700 hover:bg-green-200 border-green-300'
-                  }`}
-                >
-                  {isLoading ? '...' : isDeducted ? 'ยกเลิก' : 'หักค่าของ'}
-                </button>
+                <div className="flex flex-col items-end gap-0.5 flex-shrink-0">
+                  <button
+                    onClick={() => handleToggle(e)}
+                    disabled={isLoading}
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded transition-colors border disabled:opacity-40 ${
+                      isDeducted
+                        ? 'bg-gray-100 text-gray-500 hover:bg-gray-200 border-gray-300'
+                        : 'bg-green-100 text-green-700 hover:bg-green-200 border-green-300'
+                    }`}
+                  >
+                    {isLoading ? '...' : isDeducted ? 'ยกเลิก' : 'หักค่าของ'}
+                  </button>
+                  {e.slip_id && (
+                    <button
+                      onClick={() => handleDelete(e)}
+                      disabled={deleting.has(e.slip_id!)}
+                      className="text-[9px] px-1.5 py-0.5 rounded bg-red-50 text-red-400 hover:bg-red-100 hover:text-red-600 border border-red-200 hover:border-red-400 transition-colors disabled:opacity-40"
+                    >
+                      {deleting.has(e.slip_id!) ? '...' : '🗑 ลบ'}
+                    </button>
+                  )}
+                </div>
               </div>
             )
           })}
