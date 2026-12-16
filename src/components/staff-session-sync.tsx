@@ -20,7 +20,25 @@ export async function syncManagerPass(): Promise<boolean> {
   } catch { return false }
 }
 
+// หน้าที่ผู้จัดการเข้าไม่ได้ (ต้องตรงกับ src/proxy.ts) — ซ่อนแท็บในแถบเมนูให้สะอาดตา
+// (ความปลอดภัยจริงอยู่ที่ src/proxy.ts ต่อให้พิมพ์ลิงก์เองก็เข้าไม่ได้)
+const ADMIN_ONLY_TABS = ['/', '/stock', '/history', '/stock-history', '/branches', '/delivery', '/withdrawal', '/foy-line',
+  '/finance', '/branch-stock', '/branch-foy-stock', '/ocha-import', '/reviews', '/web-orders']
+
+function hideAdminTabsForManager() {
+  try {
+    const s = JSON.parse(localStorage.getItem('branch_session') ?? 'null')
+    if (!s?.is_manager || s?.is_admin) return
+    if (document.getElementById('cf-manager-tabs')) return
+    const css = ADMIN_ONLY_TABS.map(h => `.border-b.flex.overflow-x-auto > a[href="${h}"]`).join(',\n') + ' { display: none !important; }'
+    const el = document.createElement('style')
+    el.id = 'cf-manager-tabs'
+    el.textContent = css
+    document.head.appendChild(el)
+  } catch { /* ignore */ }
+}
+
 export default function StaffSessionSync() {
-  useEffect(() => { syncManagerPass() }, [])
+  useEffect(() => { hideAdminTabsForManager(); syncManagerPass() }, [])
   return null
 }
