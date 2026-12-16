@@ -5,7 +5,7 @@
   },
   "deploy": {
     "startCommand": "npm run start",
-    "healthcheckPath": "/",
+    "healthcheckPath": "/admin-login",
     "restartPolicyType": "ON_FAILURE"
   }
 }
