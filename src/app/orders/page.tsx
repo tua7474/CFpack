@@ -1023,6 +1023,12 @@ export default function OrdersPage() {
         {/* Header */}
         <header className="bg-[#9b9484] text-white px-6 py-3 shadow flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
+            {/* แอดมินและผู้จัดการ: ปุ่มกลับเมนู — สาขาไม่เห็นปุ่มนี้ */}
+            {(isAdmin || isManager) && (
+              <Link href={isAdmin ? '/' : '/restock'} className="text-orange-200 hover:text-white text-sm transition-colors">
+                ☰ เมนู
+              </Link>
+            )}
             <Link href="/booking2" className="text-orange-200 hover:text-white text-sm transition-colors">
               ← กลับหน้าใบจองสินค้า
             </Link>

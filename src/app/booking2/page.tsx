@@ -1476,6 +1476,12 @@ function Booking2Inner() {
                 ← กลับหน้าหลัก
               </Link>
             )}
+            {/* ผู้จัดการ: กลับไปเมนู (ใบPO / ราคาขายปลีก / ซัพพลายเออร์) — สาขาไม่เห็นปุ่มนี้ */}
+            {!isAdmin && isManager && (
+              <Link href="/restock" className="text-orange-200 hover:text-white text-sm transition-colors shrink-0">
+                ☰ เมนู
+              </Link>
+            )}
             <div className="min-w-0">
               <h1 className="text-xl font-bold leading-tight">
                 {viewMode ? `ดูใบจอง — ${editOrderNo}` : editOrderNo ? `แก้ไขใบจอง — ${editOrderNo}` : 'ใบจองสินค้า'}
