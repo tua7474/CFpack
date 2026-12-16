@@ -1,14 +1,23 @@
 import crypto from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import pool from '@/lib/db'
-import { getStaffRole, setAdminCookie, clearAdminCookie, clearManagerCookie } from '@/lib/auth'
+import { getAdmin, getStaffRole, setAdminCookie, clearAdminCookie, clearManagerCookie } from '@/lib/auth'
 
 // GET    → { admin, role }   สิทธิ์ของเครื่องนี้
 // POST   { code }           → ยืนยันรหัส OTP 6 หลัก (ได้จากการพิมพ์ "รหัส" ในแชท 1:1 กับบอท) → ได้คุกกี้แอดมิน 30 วัน
 // DELETE                    → ออกจากระบบ (ลบบัตรผ่านทั้งแอดมินและผู้จัดการ)
 export async function GET(req: NextRequest) {
   const role = await getStaffRole(req)
-  return NextResponse.json({ admin: role === 'admin', role })
+  // แอดมิน: ส่งข้อมูลผู้ใช้กลับไปด้วย ให้หน้าเดิมของแอปคืนสิทธิ์แอดมินในเบราว์เซอร์ได้ (กรณีถูกลิงก์สาขาเขียนทับ)
+  let session = null
+  if (role === 'admin') {
+    const phone = await getAdmin(req)
+    const { rows } = await pool.query(
+      `SELECT bp.branch_id, b.name AS branch_name, bp.phone FROM branch_phones bp JOIN branches b ON b.id = bp.branch_id
+        WHERE bp.phone=$1 AND bp.is_admin=true LIMIT 1`, [phone])
+    if (rows[0]) session = { ...rows[0], is_admin: true, is_manager: false, allowed_pages: [] }
+  }
+  return NextResponse.json({ admin: role === 'admin', role, session })
 }
 
 export async function POST(req: NextRequest) {

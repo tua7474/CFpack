@@ -38,7 +38,27 @@ function hideAdminTabsForManager() {
   } catch { /* ignore */ }
 }
 
+// หน้าของสาขา (ลิงก์จากกลุ่ม LINE) — ไม่คืนสิทธิ์แอดมินในหน้าเหล่านี้ เพื่อให้แอดมินเปิดลิงก์สาขาได้เหมือนเดิม
+const BRANCH_PAGES = ['/booking2', '/booking-foy', '/orders', '/stock-form', '/stock-print', '/admin-login']
+
+// เครื่องที่ล็อกอิน OTP แอดมินอยู่ แต่ข้อมูลในเบราว์เซอร์ถูกเขียนทับเป็นสาขา/ผู้จัดการ → คืนสิทธิ์แอดมินแล้วโหลดหน้าใหม่ 1 ครั้ง
+async function restoreAdminSession() {
+  try {
+    const path = window.location.pathname
+    if (BRANCH_PAGES.some(p => path === p || path.startsWith(p + '/'))) return
+    const local = JSON.parse(localStorage.getItem('branch_session') ?? 'null')
+    if (local?.is_admin) { sessionStorage.removeItem('cf_admin_restored'); return }
+    const cur = await fetch('/api/admin-session').then(r => r.json()).catch(() => ({}))
+    if (cur.role !== 'admin' || !cur.session) return
+    localStorage.setItem('branch_session', JSON.stringify(cur.session))
+    if (!sessionStorage.getItem('cf_admin_restored')) {
+      sessionStorage.setItem('cf_admin_restored', '1')
+      window.location.reload()
+    }
+  } catch { /* ignore */ }
+}
+
 export default function StaffSessionSync() {
-  useEffect(() => { hideAdminTabsForManager(); syncManagerPass() }, [])
+  useEffect(() => { hideAdminTabsForManager(); restoreAdminSession(); syncManagerPass() }, [])
   return null
 }

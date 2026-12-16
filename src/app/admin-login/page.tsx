@@ -25,7 +25,11 @@ function LoginForm() {
     (async () => {
       // ล็อกอินอยู่แล้ว → กลับไปหน้าเดิม
       const cur = await fetch('/api/admin-session').then(r => r.json()).catch(() => ({}))
-      if (cur.role === 'admin') { window.location.replace(safeNext(next, '/')); return }
+      if (cur.role === 'admin') {
+        // คืนข้อมูลแอดมินในเบราว์เซอร์ด้วย (กรณีถูกลิงก์สาขาเขียนทับ)
+        if (cur.session) { try { localStorage.setItem('branch_session', JSON.stringify(cur.session)) } catch { /* ignore */ } }
+        window.location.replace(safeNext(next, '/')); return
+      }
       if (cur.role === 'manager' && next && !ADMIN_ONLY(next)) { window.location.replace(safeNext(next, '/booking2')); return }
       // ผู้จัดการที่ล็อกอินค้างไว้ในเครื่อง → ออกบัตรผ่านให้อัตโนมัติ
       if (cur.role !== 'manager' && await syncManagerPass() && next && !ADMIN_ONLY(next)) { window.location.replace(safeNext(next, '/booking2')); return }
