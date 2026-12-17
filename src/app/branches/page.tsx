@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import StorefrontsTable from '@/components/storefronts-table'
 
 // ── Page access config — เพิ่มหน้าใหม่ที่นี่เพื่อให้ขึ้น UI อัตโนมัติ ────────
 
@@ -1141,6 +1142,7 @@ export default function BranchesPage() {
             </table>
           </div>
         )}
+        {session?.is_admin && <StorefrontsTable />}
       </main>
     </div>
   )

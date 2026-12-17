@@ -4,6 +4,9 @@ import pool from '@/lib/db'
 import {
   BRAND, ORDER_URL, loadFoy, priceText, colorText, widthText, SHIPPING_TEXT, HOWTO_TEXT, welcomeText, knowledge,
 } from '@/lib/line-bots/foy-data'
+import {
+  CATALOG_IMG, BROCHURE_IMG, CLOSED_TEXT, loadStores, findStores, mentionsClosed, asksBranch, asksList, storeCard, listText, storesKnowledge,
+} from '@/lib/line-bots/foy-branches'
 
 // ── บอท LINE OA "กระดาษฝอยไทย" (แบรนด์ CFdesign) ───────────────────────────
 // แยกจากบอท OA ร้านหลัก (/api/line) 100% ใช้รหัสของตัวเอง:
@@ -20,10 +23,12 @@ const AI_PER_HOUR = 20
 const QUICK = {
   items: [
     { type: 'action', action: { type: 'message', label: '💰 ราคา', text: 'ราคา' } },
-    { type: 'action', action: { type: 'message', label: '🎨 สี', text: 'สี' } },
+    { type: 'action', action: { type: 'message', label: '🎨 แคตตาล็อกสี', text: 'แคตตาล็อก' } },
+    { type: 'action', action: { type: 'message', label: '🌈 รายชื่อสี', text: 'สี' } },
     { type: 'action', action: { type: 'message', label: '✂️ ขนาดเส้น', text: 'ขนาดเส้น' } },
     { type: 'action', action: { type: 'message', label: '🚚 ค่าส่ง', text: 'ค่าส่ง' } },
     { type: 'action', action: { type: 'message', label: '🛒 วิธีสั่ง', text: 'วิธีสั่ง' } },
+    { type: 'action', action: { type: 'message', label: '📍 สาขา', text: 'สาขา' } },
     { type: 'action', action: { type: 'message', label: '💬 คุยกับพนักงาน', text: 'คุยกับพนักงาน' } },
   ],
 }
@@ -36,6 +41,7 @@ const ORDER_BUTTON = {
   quickReply: QUICK,
 }
 const text = (t: string) => ({ type: 'text', text: t.slice(0, 4900) })
+const image = (url: string) => ({ type: 'image', originalContentUrl: url, previewImageUrl: url })
 
 async function reply(replyToken: string, messages: object[]) {
   const res = await fetch('https://api.line.me/v2/bot/message/reply', {
@@ -112,8 +118,23 @@ const HANDOFF_EXACT = ['คุยกับพนักงาน', 'พนัก�
 const HANDOFF_WORDS = ['ราคาส่ง', 'ขายส่ง', 'สั่งเยอะ', 'จำนวนมาก', 'สีพิเศษ', 'สั่งทำ', 'สั่งผลิต', 'ตัวแทน', 'คืนสินค้า', 'ของเสีย', 'เคลม', 'ยกเลิก']
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 
+const CATALOG_WORDS = ['แคตตาล็อก', 'แคตตาล็อค', 'แคตาล็อก', 'แคทตาล็อก', 'catalog', 'ชาร์ตสี', 'ชาร์จสี', 'ขอดูสี', 'ดูรูปสี', 'รูปสี', 'ตัวอย่างสี']
+const BROCHURE_WORDS = ['โบรชัวร์', 'โบชัวร์', 'brochure', 'รายละเอียดสินค้า']
+
 async function keywordReply(t: string): Promise<object[] | null> {
   const k = norm(t)
+  if (BROCHURE_WORDS.some(w => k.includes(w)))
+    return [image(BROCHURE_IMG), image(CATALOG_IMG), text('📖 โบรชัวร์และแคตตาล็อกสี กระดาษฝอยไทย CFdesign ค่ะ\nราคาและสีที่มีในสต็อกล่าสุด ดูได้จากปุ่มเลือกสีด้านล่างค่ะ'), ORDER_BUTTON]
+  if (CATALOG_WORDS.some(w => k.includes(w)))
+    return [image(CATALOG_IMG), text('🎨 แคตตาล็อกสี กระดาษฝอยไทย CFdesign ค่ะ\nราคาและสีที่มีในสต็อกล่าสุด ดูได้จากปุ่มเลือกสีด้านล่างค่ะ'), ORDER_BUTTON]
+
+  // สาขา / หน้าร้าน (ข้อมูลจากตารางหน้าร้าน ในหน้า สาขาและตัวแทน)
+  const about = asksBranch(t) || k.replace(/\s/g, '').length <= 12 // ถามเรื่องสาขา หรือพิมพ์แค่ชื่อสาขาสั้น ๆ
+  const stores = await loadStores()
+  const hits = findStores(t, stores)
+  if (hits.length && about) return [...hits.map(s => text(storeCard(s))), ORDER_BUTTON]
+  if (mentionsClosed(t) && about) return [text(CLOSED_TEXT), ORDER_BUTTON]
+  if (asksList(t) && stores.length) return [text(listText(stores)), ORDER_BUTTON]
   if (['ราคา', 'ราคาเท่าไหร่', 'ราคาเท่าไร', 'ราคาฝอย', 'price'].includes(k)) return [text(priceText(await loadFoy())), ORDER_BUTTON]
   if (['สี', 'มีสีอะไรบ้าง', 'สีอะไรบ้าง', 'ดูสี', 'สีทั้งหมด'].includes(k)) return [text(colorText(await loadFoy())), ORDER_BUTTON]
   if (['ขนาดเส้น', 'เส้น', 'ตีฟู', 'ความฟู', 'ขนาด'].includes(k)) return [text(widthText(await loadFoy())), ORDER_BUTTON]
@@ -124,7 +145,7 @@ async function keywordReply(t: string): Promise<object[] | null> {
 }
 
 // ── AI ตอบคำถามอื่น (ข้อมูลร้านเท่านั้น) ────────────────────────────────────
-async function aiReply(question: string): Promise<{ answer: string; handoff: boolean } | null> {
+async function aiReply(question: string): Promise<{ answer: string; handoff: boolean; catalog: boolean } | null> {
   const key = process.env.ANTHROPIC_API_KEY
   if (!key) return null
   const system = `คุณคือ "ผู้ช่วยอัตโนมัติ" ของ ${BRAND} ตอบลูกค้าใน LINE เป็นภาษาไทย สุภาพ เป็นมิตร ลงท้ายด้วย "ค่ะ"
@@ -135,8 +156,12 @@ async function aiReply(question: string): Promise<{ answer: string; handoff: boo
 - ตอบสั้น ไม่เกิน 6 บรรทัด ข้อความธรรมดา ห้ามใช้ markdown (ห้าม ** หรือ #) ใช้อีโมจิได้เล็กน้อย
 - ชวนกดปุ่ม "เลือกสี / สั่งซื้อ" เมื่อเหมาะสม
 - ห้ามขอข้อมูลส่วนตัว เลขบัญชี หรือให้โอนเงินเข้าบัญชีใด ๆ
+- ถ้าลูกค้าขอดูรูปสี ตัวอย่างสี หรือแคตตาล็อก ให้ขึ้นต้นคำตอบด้วย [CATALOG] (ระบบจะส่งรูปแคตตาล็อกสีให้)
+- ถามเรื่องสาขา ตอบเฉพาะสาขาที่ลูกค้าถาม จากรายชื่อหน้าร้านด้านล่างเท่านั้น ถ้าสาขาที่ถามไม่อยู่ในรายชื่อ ให้ตอบว่าสาขานั้นปิดหน้าร้านแล้ว เปลี่ยนเป็นขายออนไลน์ สั่งตรงกับโกดังสาย 4 ได้เลย
 ข้อมูลร้าน:
-${knowledge(await loadFoy())}`
+${knowledge(await loadFoy())}
+
+${storesKnowledge(await loadStores())}`
   try {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -147,8 +172,9 @@ ${knowledge(await loadFoy())}`
     let answer: string = d?.content?.[0]?.text ?? ''
     if (!answer) return null
     const isHandoff = answer.includes('[HANDOFF]')
-    answer = answer.replace('[HANDOFF]', '').replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim()
-    return { answer, handoff: isHandoff }
+    const catalog = answer.includes('[CATALOG]')
+    answer = answer.replace('[HANDOFF]', '').replace('[CATALOG]', '').replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim()
+    return { answer, handoff: isHandoff, catalog }
   } catch (e) {
     console.error('[line-foy ai]', e)
     return null
@@ -183,7 +209,7 @@ async function handle(ev: LineEvent) {
   const ai = await aiReply(t)
   if (!ai) return reply(replyToken, [{ ...text('ขออภัยค่ะ ตอนนี้ตอบคำถามนี้ไม่ได้ กดปุ่มด้านล่าง หรือพิมพ์ "คุยกับพนักงาน" ได้เลยค่ะ'), quickReply: QUICK }])
   if (ai.handoff) return handoff(userId, replyToken, t)
-  return reply(replyToken, [text(ai.answer), ORDER_BUTTON])
+  return reply(replyToken, ai.catalog ? [image(CATALOG_IMG), text(ai.answer), ORDER_BUTTON] : [text(ai.answer), ORDER_BUTTON])
 }
 
 export async function POST(req: NextRequest) {
