@@ -5,7 +5,8 @@ import {
   BRAND, ORDER_URL, loadFoy, priceText, colorText, widthText, SHIPPING_TEXT, HOWTO_TEXT, welcomeText, knowledge,
 } from '@/lib/line-bots/foy-data'
 import {
-  CATALOG_IMG, BROCHURE_IMG, CLOSED_TEXT, loadStores, findStores, mentionsClosed, asksBranch, asksList, storeCard, listText, storesKnowledge,
+  CATALOG_IMG, BROCHURE_IMG, CLOSED_TEXT, loadStores, findStores, mentionsClosed, asksBranch, isListRequest, isNearQuestion, isJustName,
+  storeCard, listText, storesKnowledge, nearestStores, storeFacts, nearText,
 } from '@/lib/line-bots/foy-branches'
 
 // ── บอท LINE OA "กระดาษฝอยไทย" (แบรนด์ CFdesign) ───────────────────────────
@@ -28,7 +29,8 @@ const QUICK = {
     { type: 'action', action: { type: 'message', label: '✂️ ขนาดเส้น', text: 'ขนาดเส้น' } },
     { type: 'action', action: { type: 'message', label: '🚚 ค่าส่ง', text: 'ค่าส่ง' } },
     { type: 'action', action: { type: 'message', label: '🛒 วิธีสั่ง', text: 'วิธีสั่ง' } },
-    { type: 'action', action: { type: 'message', label: '📍 สาขา', text: 'สาขา' } },
+    { type: 'action', action: { type: 'location', label: '📍 หาสาขาใกล้ฉัน' } },
+    { type: 'action', action: { type: 'message', label: '🏪 รายชื่อสาขา', text: 'สาขา' } },
     { type: 'action', action: { type: 'message', label: '💬 คุยกับพนักงาน', text: 'คุยกับพนักงาน' } },
   ],
 }
@@ -128,13 +130,12 @@ async function keywordReply(t: string): Promise<object[] | null> {
   if (CATALOG_WORDS.some(w => k.includes(w)))
     return [image(CATALOG_IMG), text('🎨 แคตตาล็อกสี กระดาษฝอยไทย CFdesign ค่ะ\nราคาและสีที่มีในสต็อกล่าสุด ดูได้จากปุ่มเลือกสีด้านล่างค่ะ'), ORDER_BUTTON]
 
-  // สาขา / หน้าร้าน (ข้อมูลจากตารางหน้าร้าน ในหน้า สาขาและตัวแทน)
-  const about = asksBranch(t) || k.replace(/\s/g, '').length <= 12 // ถามเรื่องสาขา หรือพิมพ์แค่ชื่อสาขาสั้น ๆ
+  // สาขา / หน้าร้าน: กรณีที่ไม่ต้องใช้ AI (ข้อมูลจากตาราง 🏪 หน้าร้าน ในหน้า สาขาและตัวแทน)
   const stores = await loadStores()
   const hits = findStores(t, stores)
-  if (hits.length && about) return [...hits.map(s => text(storeCard(s))), ORDER_BUTTON]
-  if (mentionsClosed(t) && about) return [text(CLOSED_TEXT), ORDER_BUTTON]
-  if (asksList(t) && stores.length) return [text(listText(stores)), ORDER_BUTTON]
+  if (hits.length && isJustName(t)) return [...hits.map(s => text(storeCard(s))), ORDER_BUTTON]   // พิมพ์แค่ชื่อสาขา → ข้อมูลครบ
+  if (!hits.length && mentionsClosed(t) && (asksBranch(t) || isJustName(t))) return [text(CLOSED_TEXT), ORDER_BUTTON]
+  if (!hits.length && isListRequest(t) && stores.length) return [text(listText(stores)), ORDER_BUTTON] // ขอรายชื่อทั้งหมดจริง ๆ
   if (['ราคา', 'ราคาเท่าไหร่', 'ราคาเท่าไร', 'ราคาฝอย', 'price'].includes(k)) return [text(priceText(await loadFoy())), ORDER_BUTTON]
   if (['สี', 'มีสีอะไรบ้าง', 'สีอะไรบ้าง', 'ดูสี', 'สีทั้งหมด'].includes(k)) return [text(colorText(await loadFoy())), ORDER_BUTTON]
   if (['ขนาดเส้น', 'เส้น', 'ตีฟู', 'ความฟู', 'ขนาด'].includes(k)) return [text(widthText(await loadFoy())), ORDER_BUTTON]
@@ -144,10 +145,67 @@ async function keywordReply(t: string): Promise<object[] | null> {
   return null
 }
 
-// ── AI ตอบคำถามอื่น (ข้อมูลร้านเท่านั้น) ────────────────────────────────────
-async function aiReply(question: string): Promise<{ answer: string; handoff: boolean; catalog: boolean } | null> {
+// ── เรียก AI (Claude Haiku) ─────────────────────────────────────────────────
+async function claude(system: string, user: string, maxTokens = 500): Promise<string | null> {
   const key = process.env.ANTHROPIC_API_KEY
   if (!key) return null
+  try {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: 'claude-haiku-4-5-20251001', max_tokens: maxTokens, system, messages: [{ role: 'user', content: user.slice(0, 1000) }] }),
+    })
+    const d = await res.json()
+    return d?.content?.[0]?.text ?? null
+  } catch (e) {
+    console.error('[line-foy claude]', e)
+    return null
+  }
+}
+const tidy = (a: string) => a.replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim()
+
+const PERSONA = `คุณคือ "ผู้ช่วยอัตโนมัติ" ของ ${BRAND} (หน้าร้าน CFpack ทุกสาขาเป็นตัวแทนขายกระดาษฝอย ราคาเดียวกัน) ตอบลูกค้าใน LINE ภาษาไทย สุภาพ เป็นกันเอง เหมือนแอดมินพิมพ์ตอบ ลงท้าย "ค่ะ" ข้อความธรรมดา ห้ามใช้ markdown`
+
+type Stores = Awaited<ReturnType<typeof loadStores>>
+
+// ถามเรื่องสาขาที่ระบุชื่อ → ตอบเฉพาะสิ่งที่ถาม
+async function aiAboutStores(question: string, hits: Stores) {
+  const a = await claude(`${PERSONA}
+กฎ:
+- ตอบเฉพาะสิ่งที่ลูกค้าถามเท่านั้น เช่น ถามเวลาเปิด ตอบแค่เวลาเปิด ถามเบอร์ ตอบแค่เบอร์กับ LINE ถามที่อยู่ ตอบคำบอกทาง + ลิงก์แผนที่
+- ใช้ข้อมูลด้านล่างเท่านั้น ห้ามแต่ง ถ้าไม่มีข้อมูลที่ถาม ให้บอกว่าไม่มีข้อมูล แนะนำโทรถามสาขาตามเบอร์
+- ตอบสั้น 1–4 บรรทัด
+ข้อมูลสาขา:
+${hits.map(s => storeFacts(s)).join('\n')}`, question, 300)
+  return a ? tidy(a) : null
+}
+
+// ถามหาสาขาใกล้จากชื่อย่าน → AI ประเมินพิกัดย่าน แล้วระบบคำนวณระยะทางไปทุกสาขา
+async function aiNearStores(question: string, stores: Stores) {
+  const g = await claude(`หาพิกัดโดยประมาณของสถานที่/ย่านที่ลูกค้าบอกว่าอยู่ (ในประเทศไทย) ตอบเป็น JSON บรรทัดเดียวเท่านั้น รูปแบบ {"place":"ชื่อย่าน","lat":13.8,"lng":100.6,"confident":true}
+ถ้าข้อความไม่มีสถานที่ หรือไม่แน่ใจว่าอยู่ตรงไหน ให้ตอบ {"confident":false}`, question, 120)
+  let geo: { place?: string; lat?: number; lng?: number; confident?: boolean } = {}
+  try { geo = JSON.parse((g ?? '').match(/\{[\s\S]*\}/)?.[0] ?? '{}') } catch { /* ignore */ }
+  const ok = geo.confident === true && typeof geo.lat === 'number' && typeof geo.lng === 'number'
+    && geo.lat > 5 && geo.lat < 21 && geo.lng > 97 && geo.lng < 106
+  if (!ok) return null
+  const near = await nearestStores(geo.lat!, geo.lng!, stores, 2)
+  if (!near.length) return null
+  const a = await claude(`${PERSONA}
+ลูกค้าอยู่แถว "${geo.place ?? ''}" ระบบคำนวณสาขาที่ใกล้ที่สุดให้แล้วตามด้านล่าง (เรียงจากใกล้ไปไกล)
+กฎ:
+- แนะนำสาขาที่ใกล้ที่สุดก่อน บอกระยะประมาณ เวลาเปิด–ปิด เบอร์ และลิงก์แผนที่ ถ้ามีสาขาที่ 2 พูดถึงสั้น ๆ
+- ถ้าลูกค้าถามเรื่องอื่นด้วย ตอบเฉพาะที่ถาม
+- บอกว่าระยะเป็นเส้นตรงโดยประมาณ
+- ถ้าสาขาใกล้สุดไกลเกิน 15 กม. แนะนำว่าสั่งออนไลน์ส่งถึงบ้านได้ ครบ 10 กก. ส่งฟรี
+- ห้ามพูดถึงสาขาอื่นนอกจากที่ให้ไว้ ห้ามแต่งข้อมูล ตอบไม่เกิน 7 บรรทัด
+สาขาใกล้ลูกค้า:
+${near.map(n => storeFacts(n.store, n.km)).join('\n')}`, question, 400)
+  return a ? tidy(a) : nearText(near)
+}
+
+// ── AI ตอบคำถามอื่น (ข้อมูลร้านเท่านั้น) ────────────────────────────────────
+async function aiReply(question: string): Promise<{ answer: string; handoff: boolean; catalog: boolean } | null> {
   const system = `คุณคือ "ผู้ช่วยอัตโนมัติ" ของ ${BRAND} ตอบลูกค้าใน LINE เป็นภาษาไทย สุภาพ เป็นมิตร ลงท้ายด้วย "ค่ะ"
 กฎ:
 - ใช้เฉพาะข้อมูลร้านด้านล่างเท่านั้น ห้ามเดา ห้ามแต่งราคา สี ส่วนลด ระยะเวลาส่ง หรือเงื่อนไขที่ไม่มีในข้อมูล
@@ -157,32 +215,22 @@ async function aiReply(question: string): Promise<{ answer: string; handoff: boo
 - ชวนกดปุ่ม "เลือกสี / สั่งซื้อ" เมื่อเหมาะสม
 - ห้ามขอข้อมูลส่วนตัว เลขบัญชี หรือให้โอนเงินเข้าบัญชีใด ๆ
 - ถ้าลูกค้าขอดูรูปสี ตัวอย่างสี หรือแคตตาล็อก ให้ขึ้นต้นคำตอบด้วย [CATALOG] (ระบบจะส่งรูปแคตตาล็อกสีให้)
-- ถามเรื่องสาขา ตอบเฉพาะสาขาที่ลูกค้าถาม จากรายชื่อหน้าร้านด้านล่างเท่านั้น ถ้าสาขาที่ถามไม่อยู่ในรายชื่อ ให้ตอบว่าสาขานั้นปิดหน้าร้านแล้ว เปลี่ยนเป็นขายออนไลน์ สั่งตรงกับโกดังสาย 4 ได้เลย
+- ถามเรื่องสาขา ตอบเฉพาะสาขาและเฉพาะเรื่องที่ลูกค้าถาม จากรายชื่อหน้าร้านด้านล่างเท่านั้น ห้ามส่งรายชื่อทุกสาขา ถ้าสาขาที่ถามไม่อยู่ในรายชื่อ ให้ตอบว่าสาขานั้นปิดหน้าร้านแล้ว เปลี่ยนเป็นขายออนไลน์ สั่งตรงกับโกดังสาย 4 ได้เลย
+- ถ้าลูกค้าอยากหาสาขาใกล้แต่ไม่ได้บอกว่าอยู่ที่ไหน ให้ชวนกดปุ่ม "📍 หาสาขาใกล้ฉัน" เพื่อส่งตำแหน่ง
 ข้อมูลร้าน:
 ${knowledge(await loadFoy())}
 
 ${storesKnowledge(await loadStores())}`
-  try {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: 'claude-haiku-4-5-20251001', max_tokens: 500, system, messages: [{ role: 'user', content: question.slice(0, 1000) }] }),
-    })
-    const d = await res.json()
-    let answer: string = d?.content?.[0]?.text ?? ''
-    if (!answer) return null
-    const isHandoff = answer.includes('[HANDOFF]')
-    const catalog = answer.includes('[CATALOG]')
-    answer = answer.replace('[HANDOFF]', '').replace('[CATALOG]', '').replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim()
-    return { answer, handoff: isHandoff, catalog }
-  } catch (e) {
-    console.error('[line-foy ai]', e)
-    return null
-  }
+  let answer = await claude(system, question, 500)
+  if (!answer) return null
+  const isHandoff = answer.includes('[HANDOFF]')
+  const catalog = answer.includes('[CATALOG]')
+  answer = tidy(answer.replace('[HANDOFF]', '').replace('[CATALOG]', ''))
+  return { answer, handoff: isHandoff, catalog }
 }
 
 // ── จัดการแต่ละเหตุการณ์ ──────────────────────────────────────────────────────
-type LineEvent = { type: string; replyToken?: string; source?: { type: string; userId?: string }; message?: { type: string; text?: string } }
+type LineEvent = { type: string; replyToken?: string; source?: { type: string; userId?: string }; message?: { type: string; text?: string; latitude?: number; longitude?: number } }
 
 async function handle(ev: LineEvent) {
   const userId = ev.source?.userId
@@ -196,6 +244,11 @@ async function handle(ev: LineEvent) {
 
   const m = ev.message
   if (m.type === 'sticker') return reply(replyToken, [{ ...text('ยินดีช่วยเลือกกระดาษฝอยค่ะ 🎀 กดปุ่มด้านล่าง หรือพิมพ์ถามได้เลยค่ะ'), quickReply: QUICK }])
+  if (m.type === 'location' && typeof m.latitude === 'number' && typeof m.longitude === 'number') {
+    // ลูกค้าแชร์ตำแหน่ง → หาสาขาใกล้จากพิกัดจริง (ไม่ใช้ AI)
+    const near = await nearestStores(m.latitude, m.longitude, await loadStores(), 2)
+    return reply(replyToken, [text(nearText(near)), ORDER_BUTTON])
+  }
   if (m.type !== 'text') return handoff(userId, replyToken, `ลูกค้าส่ง${m.type === 'image' ? 'รูป' : 'ไฟล์/ข้อความแบบอื่น'}มา`)
 
   const t = m.text ?? ''
@@ -206,6 +259,20 @@ async function handle(ev: LineEvent) {
   if (kw) return reply(replyToken, kw)
 
   if (!(await takeAiQuota(userId))) return handoff(userId, replyToken, `ถามหลายข้อ (เกิน ${AI_PER_HOUR} ข้อความ/ชม.): ${t}`)
+
+  // คำถามเรื่องสาขาที่ต้องคิด → AI ตอบเฉพาะที่ถาม / หาสาขาใกล้
+  const stores = await loadStores()
+  const hits = findStores(t, stores)
+  if (hits.length) {
+    const a = await aiAboutStores(t, hits)
+    return reply(replyToken, a ? [text(a), ORDER_BUTTON] : [...hits.map(s => text(storeCard(s))), ORDER_BUTTON])
+  }
+  if (isNearQuestion(t)) {
+    const a = await aiNearStores(t, stores)
+    if (a) return reply(replyToken, [text(a), ORDER_BUTTON])
+    return reply(replyToken, [{ ...text('อยากให้ช่วยหาสาขาใกล้ที่สุดใช่ไหมคะ 📍\nกดปุ่ม "📍 หาสาขาใกล้ฉัน" ด้านล่างเพื่อส่งตำแหน่ง หรือพิมพ์ชื่อย่าน/เขตที่อยู่มาได้เลยค่ะ'), quickReply: QUICK }])
+  }
+
   const ai = await aiReply(t)
   if (!ai) return reply(replyToken, [{ ...text('ขออภัยค่ะ ตอนนี้ตอบคำถามนี้ไม่ได้ กดปุ่มด้านล่าง หรือพิมพ์ "คุยกับพนักงาน" ได้เลยค่ะ'), quickReply: QUICK }])
   if (ai.handoff) return handoff(userId, replyToken, t)

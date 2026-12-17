@@ -1,3 +1,4 @@
+import pool from '@/lib/db'
 import { listStorefronts, type Storefront } from '@/lib/storefronts'
 import { SHOP_URL } from './foy-data'
 
@@ -39,10 +40,75 @@ export const mentionsClosed = (text: string) => CLOSED_NAMES.some(n => squash(te
 const BRANCH_WORDS = ['สาขา', 'หน้าร้าน', 'ร้านอยู่', 'อยู่ที่ไหน', 'อยู่ไหน', 'ที่ตั้ง', 'พิกัด', 'แผนที่', 'เบอร์', 'เปิดกี่โมง', 'ปิดกี่โมง', 'เวลาเปิด', 'เวลาทำการ', 'ที่จอด', 'ไปรับเอง', 'รับเองได้']
 export const asksBranch = (text: string) => BRANCH_WORDS.some(w => text.includes(w))
 
-export const asksList = (text: string) => {
+// ขอรายชื่อสาขาทั้งหมดจริง ๆ (ไม่ใช่ถามหาสาขาใกล้ ๆ)
+const LIST_EXACT = ['สาขา', 'หน้าร้าน', 'สาขาทั้งหมด', 'รายชื่อสาขา', 'สาขาร้าน', 'ดูสาขา']
+const LIST_PHRASES = ['กี่สาขา', 'สาขาทั้งหมด', 'รายชื่อสาขา', 'สาขาอะไรบ้าง', 'สาขาไหนบ้าง', 'สาขาที่ไหนบ้าง', 'หน้าร้านที่ไหนบ้าง', 'มีสาขาที่ไหน']
+export const isListRequest = (text: string) => {
   const t = text.trim()
-  if (['สาขา', 'หน้าร้าน', 'ร้าน', 'สาขาร้าน'].includes(t)) return true
-  return /สาขา|หน้าร้าน|ร้านอยู่|ร้านไหน/.test(t) && /บ้าง|ทั้งหมด|กี่|รายชื่อ|ที่ไหน|ตรงไหน|ใกล้|แถว/.test(t)
+  if (LIST_EXACT.some(w => squash(t) === squash(w))) return true
+  return LIST_PHRASES.some(w => t.includes(w)) && !isNearQuestion(t)
+}
+
+// ถามหาสาขาใกล้ที่ตัวเองอยู่ เช่น "อยู่แถวลาดพร้าว 71 มีสาขาใกล้ไหม"
+export const isNearQuestion = (text: string) => {
+  if (/ค่าส่ง|จัดส่ง|ส่งไป|ส่งถึง|ส่งได้/.test(text)) return false // ถามเรื่องส่งของ ไม่ใช่หาสาขา
+  if (/ใกล้|แถว|ย่าน|ละแวก|โซน/.test(text)) return true
+  return /^(ผม|หนู|ฉัน|เรา|ดิฉัน|เค้า|เขา)?\s*(อยู่|บ้านอยู่|ทำงานอยู่)/.test(text.trim())
+}
+
+const QUESTION_RE = /อะไร|กี่|ไหน|ไหม|มั้ย|ยังไง|อย่างไร|เมื่อไร|หรือเปล่า|รึเปล่า|\?/
+// พิมพ์แค่ชื่อสาขา (อาจมีคำว่า สาขา/ค่ะ/ครับ) → ส่งข้อมูลครบ
+export function isJustName(text: string) {
+  if (QUESTION_RE.test(text)) return false
+  const rest = squash(text.replace(/สาขา|หน้าร้าน|ร้าน|cfpack|ค่ะ|คะ|ครับ|คับ|นะ|จ้า|หน่อย|ขอ|ดู|ข้อมูล/gi, ''))
+  return rest.length <= 14
+}
+
+// ── พิกัด: อ่านจากคอลัมน์ ละติจูด/ลองจิจูด ในตารางสาขาเดิม (อ่านอย่างเดียว ไม่แก้) ──
+export type Located = { store: Storefront; km: number }
+export async function storeCoords(stores: Storefront[]): Promise<Map<number, { lat: number; lng: number }>> {
+  const out = new Map<number, { lat: number; lng: number }>()
+  try {
+    const { rows } = await pool.query(`SELECT name, lat::float AS lat, lng::float AS lng FROM branches WHERE lat IS NOT NULL AND lng IS NOT NULL`)
+    for (const b of rows as { name: string; lat: number; lng: number }[]) {
+      const bn = squash(b.name)
+      const s = stores.find(st => squash(st.name) === bn || keysOf(st).some(k => k === bn || (k.length >= 3 && bn.includes(k))))
+      if (s && !out.has(s.id)) out.set(s.id, { lat: b.lat, lng: b.lng })
+    }
+  } catch (e) { console.error('[foy coords]', e) }
+  return out
+}
+
+function km(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
+  const R = 6371, rad = Math.PI / 180
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2
+  return 2 * R * Math.asin(Math.sqrt(h))
+}
+
+export async function nearestStores(lat: number, lng: number, stores: Storefront[], n = 2): Promise<Located[]> {
+  const coords = await storeCoords(stores)
+  return stores
+    .filter(s => coords.has(s.id) && !/ออนไลน์/.test(s.hours_weekday))
+    .map(s => ({ store: s, km: km({ lat, lng }, coords.get(s.id)!) }))
+    .sort((a, b) => a.km - b.km)
+    .slice(0, n)
+}
+
+// ข้อมูลร้านแบบบรรทัดเดียว ให้ AI ใช้ตอบ
+export function storeFacts(s: Storefront, dist?: number) {
+  return `สาขา ${s.name}${dist !== undefined ? ` (ห่างจากลูกค้าประมาณ ${dist < 1 ? '1' : Math.round(dist)} กม. เส้นตรง)` : ''}: โทร ${s.phone || '-'} | LINE ${s.line_id || '-'} | เปิด จ–ศ ${s.hours_weekday || '-'}, เสาร์ ${s.hours_sat || '-'}, อาทิตย์ ${s.hours_sun || '-'} | ที่จอดรถ ${s.parking || '-'} | ${s.directions || '-'}${s.map_url ? ` | แผนที่ ${s.map_url}` : ''}`
+}
+
+// ตอบสาขาใกล้แบบไม่ใช้ AI (ตอนลูกค้าแชร์ตำแหน่ง หรือ AI ล่ม)
+export function nearText(list: Located[]) {
+  if (!list.length) return 'ขออภัยค่ะ ยังหาสาขาใกล้ไม่ได้ พิมพ์ "สาขา" ดูรายชื่อทั้งหมด หรือสั่งออนไลน์ส่งถึงบ้านได้เลยค่ะ'
+  const [a, b] = list
+  const d = (x: number) => (x < 1 ? 'ไม่ถึง 1' : String(Math.round(x)))
+  let msg = `ใกล้คุณที่สุดคือ ${a.store.name} ประมาณ ${d(a.km)} กม. ค่ะ 📍\n\n${storeCard(a.store)}`
+  if (b) msg += `\n\nหรือ ${b.store.name} ประมาณ ${d(b.km)} กม. (พิมพ์ "${b.store.name}" ดูรายละเอียดได้ค่ะ)`
+  if (a.km > 15) msg += '\n\nถ้าไกลไป สั่งออนไลน์ส่งถึงบ้านได้เลยค่ะ ครบ 10 กก. ส่งฟรี'
+  return msg + '\n(ระยะทางเป็นเส้นตรงโดยประมาณค่ะ)'
 }
 
 export function storeCard(s: Storefront) {
