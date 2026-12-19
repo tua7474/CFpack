@@ -445,11 +445,12 @@ function DetailModal({ modal, onClose, onSaved }: {
                       </button>
                     )}
                     <button
-                      onClick={() => handleDirectCut(e.order_no!)}
-                      disabled={saving}
-                      className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-500 text-white hover:bg-blue-600 transition-colors disabled:opacity-50"
+                      onClick={() => toggleCut(i)}
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded transition-colors ${
+                        isCut ? 'bg-green-500 text-white' : 'bg-blue-500 text-white hover:bg-blue-600'
+                      }`}
                     >
-                      ตัดบิลนี้
+                      {isCut ? '✓ ตัดแล้ว' : 'ตัดบิลนี้'}
                     </button>
                   </div>
                 ) : null}
