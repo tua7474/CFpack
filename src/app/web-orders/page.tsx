@@ -9,7 +9,7 @@ import AdminLogin from '@/components/admin-login'
 
 type Item = { item_key: string; title: string; qty: number; unit: string; unit_price: number; total: number; ship_group: string }
 type Order = {
-  id: number; order_no: string; status: string; name: string; phone: string; address: string; note: string | null
+  id: number; order_no: string; token: string; status: string; name: string; phone: string; address: string; note: string | null
   want_tax_invoice: boolean; tax_name: string | null; tax_id: string | null; tax_branch: string | null; tax_address: string | null
   source: string | null; subtotal: string; ship_total: string; vat: string; total: string
   courier: string | null; tracking: string | null; staff_note: string | null; reject_reason: string | null; stock_deducted: boolean
@@ -31,6 +31,7 @@ const STATUS: Record<string, string> = {
   packed: 'แพ็คแล้ว รอส่ง', shipped: 'ส่งแล้ว', cancelled: 'ยกเลิก',
 }
 const COURIERS = ['Flash Express', 'J&T Express', 'Kerry Express', 'ไปรษณีย์ไทย', 'Best Express', 'Shopee Xpress', 'DHL', 'ส่งเอง/รับที่โกดัง']
+const SHOP_URL = (process.env.NEXT_PUBLIC_SHOP_URL || 'https://cf-shop-production.up.railway.app').replace(/\/$/, '')
 const fmt = (n: number | string) => Number(n).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const dt = (s: string | null) => s ? new Date(s).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : ''
 
@@ -146,6 +147,7 @@ function OrderCard({ o, act, onDoc }: { o: Order; act: (body: Record<string, unk
   const [note, setNote] = useState(o.staff_note ?? '')
   const [copied, setCopied] = useState(false)
   const [copiedTeam, setCopiedTeam] = useState(false)
+  const [copiedLink, setCopiedLink] = useState(false)
   const [busy, setBusy] = useState(false)
   const run = async (body: Record<string, unknown>) => { setBusy(true); await act({ id: o.id, ...body }); setBusy(false) }
 
@@ -208,6 +210,12 @@ function OrderCard({ o, act, onDoc }: { o: Order; act: (body: Record<string, unk
         {['paid', 'packed', 'shipped'].includes(o.status) && (
           <button onClick={() => { navigator.clipboard.writeText(flowAccountText(o)); setCopied(true) }} className="px-3 py-1.5 rounded border text-sm">
             {copied ? '✓ คัดลอกแล้ว' : '📋 คัดลอกข้อมูลเปิดบิล FlowAccount'}
+          </button>
+        )}
+        {o.status !== 'cancelled' && (
+          <button onClick={() => { navigator.clipboard.writeText(`${SHOP_URL}/order/${o.token}`); setCopiedLink(true); setTimeout(() => setCopiedLink(false), 2000) }}
+            className="px-3 py-1.5 rounded border text-sm" title="ลิงก์หน้าออเดอร์ของลูกค้า (ดูสถานะ ดาวน์โหลดเอกสาร แนบสลิป) ส่งให้ลูกค้าทาง LINE">
+            {copiedLink ? '✓ คัดลอกลิงก์แล้ว' : '🔗 คัดลอกลิงก์ให้ลูกค้า'}
           </button>
         )}
         {o.status !== 'cancelled' && (
