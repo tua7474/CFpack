@@ -23,7 +23,7 @@ export async function syncManagerPass(): Promise<boolean> {
 // หน้าที่ผู้จัดการเข้าไม่ได้ (ต้องตรงกับ src/proxy.ts) — ซ่อนแท็บในแถบเมนูให้สะอาดตา
 // (ความปลอดภัยจริงอยู่ที่ src/proxy.ts ต่อให้พิมพ์ลิงก์เองก็เข้าไม่ได้)
 const ADMIN_ONLY_TABS = ['/', '/stock', '/history', '/stock-history', '/branches', '/delivery', '/withdrawal', '/foy-line',
-  '/finance', '/branch-stock', '/branch-foy-stock', '/ocha-import', '/reviews', '/web-orders']
+  '/finance', '/branch-stock', '/branch-foy-stock', '/ocha-import', '/reviews', '/web-orders', '/foy-bot']
 
 function hideAdminTabsForManager() {
   try {

@@ -17,6 +17,11 @@ function sign(payload: string) {
   return crypto.createHmac('sha256', secret()).update(payload).digest('base64url')
 }
 
+// ลายเซ็นสำหรับลิงก์ที่ส่งเข้า LINE แอดมิน (เช่น ปิด/เปิดบอทแชทลูกค้า) — แยก prefix จาก cookie
+export function signLink(payload: string) {
+  return sign('link:' + payload)
+}
+
 export function setAdminCookie(res: NextResponse, phone: string) {
   const payload = Buffer.from(JSON.stringify({ p: phone, e: Date.now() + MAX_AGE * 1000 })).toString('base64url')
   res.cookies.set(COOKIE, `${payload}.${sign(payload)}`, {

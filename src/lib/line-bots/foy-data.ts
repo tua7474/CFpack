@@ -22,17 +22,41 @@ export const FLUFF: Record<string, string> = {
   'ฝอยหยัก': 'ประมาณ 1 ลังเบียร์ แกะห่อใช้ได้เลย ไม่ต้องตีฟู (เส้นหยักย่นเป็นก้อนเล็ก ๆ อยู่แล้ว)',
 }
 
-export type FoyRow = { model: string; width: string; color: string; price: number }
+// level: ระดับสต็อกแพ็คโล (บอกลูกค้าแค่ระดับ ไม่บอกตัวเลขจริง) · ห่อเล็ก 30g = null
+export type Level = 'ok' | 'low' | 'out'
+export type FoyRow = { model: string; width: string; color: string; code: string; price: number; level: Level | null }
+export const LEVEL_TEXT: Record<Level, string> = { ok: '🟢 มีของ', low: '🟡 <10 กก.', out: '🔴 รอผลิตประมาณ 2–3 วัน (สั่งได้)' }
+const levelOf = (category: string, qty: string | number | null): Level | null =>
+  category.includes('30') ? null : Number(qty ?? 0) >= 10 ? 'ok' : Number(qty ?? 0) > 0 ? 'low' : 'out'
 
 export async function loadFoy(): Promise<FoyRow[]> {
-  const { rows } = await pool.query<{ model_name: string; category: string; color_code: string; color_name: string; retail_price: string }>(
-    `SELECT model_name, category, color_code, color_name, retail_price FROM paper_stock WHERE retail_price > 0`)
+  const { rows } = await pool.query<{ model_name: string; category: string; color_code: string; color_name: string; retail_price: string; stock_qty: string }>(
+    `SELECT model_name, category, color_code, color_name, retail_price, stock_qty FROM paper_stock WHERE retail_price > 0`)
   return rows
     .filter(r => !HIDDEN_MODELS.includes(r.model_name))
     .map(r => {
-      const name = r.color_name.trim(), code = (r.color_code ?? '').trim()
-      return { model: r.model_name, width: r.category, color: code && !name.startsWith(code) ? `${code} ${name}` : name, price: Number(r.retail_price) }
+      const name = r.color_name.trim(), code = (r.color_code ?? '').trim() || (name.match(/^\d{3}/)?.[0] ?? '')
+      return {
+        model: r.model_name, width: r.category, code, price: Number(r.retail_price), level: levelOf(r.category, r.stock_qty),
+        color: code && !name.startsWith(code) ? `${code} ${name}` : name,
+      }
     })
+}
+
+// ลูกค้าพิมพ์รหัสสี (เช่น "521 มีไหม") → บอกระดับสต็อกทุกรุ่น/ขนาดเส้นของสีนั้น (แพ็คโล)
+export function findCodes(text: string, rows: FoyRow[]) {
+  const known = new Set(rows.map(r => r.code).filter(Boolean))
+  return [...new Set((text.match(/\d{3}/g) ?? []).filter(c => known.has(c)))].slice(0, 3)
+}
+export function stockText(codes: string[], rows: FoyRow[]) {
+  const blocks = codes.map(code => {
+    const list = rows.filter(r => r.code === code && r.level)
+      .sort((a, b) => order(MODEL_ORDER, a.model) - order(MODEL_ORDER, b.model) || order(WIDTH_ORDER, a.width) - order(WIDTH_ORDER, b.width))
+    if (!list.length) return null
+    return `🎨 ${list[0].color}\n${list.map(r => `• ${r.model} ${r.width}: ${LEVEL_TEXT[r.level!]}`).join('\n')}`
+  }).filter(Boolean)
+  if (!blocks.length) return null
+  return `${blocks.join('\n\n')}\n\n🟡 <10 = เหลือไม่ถึง 10 กก. · 🔴 รอผลิต = สั่งได้ ผลิตให้ใหม่ (สั่งเกิน 500 กก. ประมาณ 3–7 วัน)\nกดปุ่มด้านล่างเพื่อสั่งได้เลยค่ะ`
 }
 
 const fmt = (n: number) => n.toLocaleString('th-TH', { maximumFractionDigits: 2 })
@@ -57,7 +81,7 @@ export function colorText(rows: FoyRow[]) {
     const cs = [...new Set(rows.filter(r => r.model === m).map(r => r.color))]
     return `🎨 ${m} (${cs.length} สี)\n${cs.join(', ')}`
   })
-  return `${SLOGAN} 🌈\nมีทั้งหมด ${total} สีค่ะ\n\n${parts.join('\n\n')}\n\nดูตัวอย่างสีจริงและเลือกสั่งได้ที่ปุ่มด้านล่างค่ะ`
+  return `${SLOGAN} 🌈\nมีทั้งหมด ${total} สีค่ะ\n\n${parts.join('\n\n')}\n\nอยากรู้ว่าสีไหนมีของ พิมพ์รหัสสีมาได้เลย เช่น "521 มีไหม"\nดูตัวอย่างสีจริงและเลือกสั่งได้ที่ปุ่มด้านล่างค่ะ`
 }
 
 export function widthText(rows: FoyRow[]) {
@@ -74,7 +98,7 @@ export const HOWTO_TEXT =
 export function welcomeText(rows: FoyRow[]) {
   const total = new Set(rows.map(r => r.color)).size
   const widths = new Set(rows.map(r => r.width).filter(w => FLUFF[w])).size
-  return `สวัสดีค่ะ 🎀 ยินดีต้อนรับสู่ ${BRAND}\n"${SLOGAN}"\n\n🤖 ผู้ช่วยอัตโนมัติ ตอบได้ 24 ชม.\n🎨 ${total} สี | ✂️ ${widths} ขนาดเส้น | 📦 ครบ 10 กก. ส่งฟรี\n\nกดปุ่มด้านล่าง หรือพิมพ์ถามได้เลยค่ะ\nอยากคุยกับแอดมิน พิมพ์ "คุยกับพนักงาน" ได้ตลอดค่ะ\n\n✅ บัญชีทางการ รับชำระผ่าน QR พร้อมเพย์ บจก. ซีเอฟ แพ็ค (บริษัทผู้ดำเนินการ) เท่านั้น ไม่มีให้โอนเข้าบัญชีบุคคล`
+  return `สวัสดีค่ะ 🎀 ยินดีต้อนรับสู่ ${BRAND}\n"${SLOGAN}"\n\n🤖 CF ผู้ช่วยอัตโนมัติ ตอบได้ 24 ชม.\n🎨 ${total} สี | ✂️ ${widths} ขนาดเส้น | 📦 ครบ 10 กก. ส่งฟรี\n\nกดปุ่มด้านล่าง หรือพิมพ์ถามได้เลยค่ะ\nอยากคุยกับแอดมิน พิมพ์ "คุยกับพนักงาน" ได้ตลอดค่ะ\n\n✅ บัญชีทางการ รับชำระผ่าน QR พร้อมเพย์ บจก. ซีเอฟ แพ็ค (บริษัทผู้ดำเนินการ) เท่านั้น ไม่มีให้โอนเข้าบัญชีบุคคล`
 }
 
 // ข้อมูลทั้งหมดสำหรับ AI (ห้ามตอบนอกข้อมูลนี้)

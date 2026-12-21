@@ -21,7 +21,7 @@ const TABS: [string, string][] = [
   ['/', '📦 สต็อค'], ['/stock', '🌿 สต็อคฝอย'], ['/orders', '📋 ใบจอง'], ['/branches', '🏪 สาขาและตัวแทน'],
   ['/delivery', '🚚 จัดส่ง'], ['/withdrawal', '📤 เบิกของ'], ['/restock', '📥 ใบPO'], ['/suppliers', '🏭 ซัพพลายเออร์'],
   ['/foy-line', '🌀 ไลน์ผลิตกระดาษฝอย'], ['/finance', '💰 การเงิน'], ['/branch-stock', '🏬 สต็อคสาขา'],
-  ['/branch-foy-stock', '🌿 สต็อคฝอยสาขา'], ['/ocha-import', '📊 นำเข้า Ocha'], ['/retail-prices', '🏷️ ราคาขายปลีก'], ['/reviews', '⭐ รีวิว'],
+  ['/branch-foy-stock', '🌿 สต็อคฝอยสาขา'], ['/ocha-import', '📊 นำเข้า Ocha'], ['/retail-prices', '🏷️ ราคาขายปลีก'], ['/reviews', '⭐ รีวิว'], ['/foy-bot', '🤖 บอทฝอย'],
 ]
 const GROUPS: [string, string][] = [['todo', '🔔 รอตรวจสลิป'], ['work', '📦 ต้องแพ็ค/ส่ง'], ['waiting', '⏳ รอลูกค้าจ่าย'], ['done', '✅ ส่งแล้ว'], ['cancelled', 'ยกเลิก']]
 const STATUS: Record<string, string> = {

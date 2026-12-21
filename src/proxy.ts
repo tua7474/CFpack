@@ -10,7 +10,7 @@ import { NextRequest, NextResponse } from 'next/server'
 const STAFF_PAGES = ['/restock', '/po', '/retail-prices', '/suppliers']
 // หน้าที่แอดมินเท่านั้น
 const ADMIN_PAGES = ['/stock', '/history', '/stock-history', '/delivery', '/withdrawal', '/branch-stock', '/branch-foy-stock',
-  '/finance', '/foy-line', '/ocha-import', '/branches', '/reviews', '/web-orders']
+  '/finance', '/foy-line', '/ocha-import', '/branches', '/reviews', '/web-orders', '/foy-bot']
 
 const match = (path: string, list: string[]) => list.some(p => path === p || path.startsWith(p + '/'))
 
