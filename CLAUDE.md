@@ -46,7 +46,8 @@ Railway เชื่อมกับ GitHub repo `tua7474/CFpack` — push แล
   - ระดับสต็อกฝอย: ≥10 กก. 🟢 มีของ · >0 🟡 <10 · 0 🔴 รอผลิต 2–3 วัน (ใช้ทั้งบอทและเว็บ cf-shop)
 - ตารางหน้าร้านสำหรับลูกค้า (21 ร้าน): `src/lib/storefronts.ts` + `src/app/api/storefronts/route.ts` + `src/components/storefronts-table.tsx`
   (แยกจากตาราง `branches` ของระบบใบจอง — ห้ามรวม) พิกัดสาขาอ่านจากคอลัมน์ lat/lng ของตาราง `branches` (อ่านอย่างเดียว)
-- หน้าแอดมินออเดอร์เว็บ: `src/app/web-orders` · อนุมัติรีวิว: `src/app/reviews`
+- หน้าแอดมินออเดอร์เว็บ: `src/app/web-orders` (กลุ่ม 📄 รอใบเสนอราคา, อัปโหลด PDF จาก FlowAccount `src/app/api/web-orders/doc`, ปุ่ม 📋 คัดลอกสรุปส่งทีม)
+  - ห้ามเสนอทางที่ต้องจ่ายเพิ่มรายปี (เช่น FlowAccount Open API) — ถ้าไม่ฟรี ไม่ทำ · อนุมัติรีวิว: `src/app/reviews`
 
 ## ข้อมูลธุรกิจที่ใช้บ่อย
 - บจก. ซีเอฟ แพ็ค (CF PACK Co., Ltd.) เลขผู้เสียภาษี 0735563006607 · ราคาขายยังไม่รวม VAT 7%

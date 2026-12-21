@@ -1,7 +1,7 @@
 import pool from '@/lib/db'
 
 // ตารางออเดอร์จากเว็บไซต์ (ใช้ร่วมกับแอป cf — โครงสร้างต้องตรงกันทั้งสองโปรเจกต์)
-// status: awaiting_payment = รอจ่าย, slip_uploaded = รอตรวจสลิป, paid = จ่ายแล้ว (ตัดสต็อกแล้ว),
+// status: awaiting_quote = รอใบเสนอราคา (ยังไม่แสดง QR, ไม่หมดอายุ), awaiting_payment = รอจ่าย, slip_uploaded = รอตรวจสลิป, paid = จ่ายแล้ว (ตัดสต็อกแล้ว),
 //         packed = แพ็คแล้ว, shipped = ส่งแล้ว, rejected = สลิปไม่ถูกต้อง (ลูกค้าแนบใหม่ได้), cancelled = ยกเลิก
 let ready: Promise<void> | null = null
 export function ensureOrderTables() {
@@ -35,6 +35,20 @@ export function ensureOrderTables() {
       order_id INT NOT NULL REFERENCES web_orders(id) ON DELETE CASCADE,
       mime TEXT NOT NULL, data BYTEA NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`)
+    // ── ขอใบเสนอราคา + เอกสาร PDF จาก FlowAccount (แอดมินอัปโหลดเอง) ──
+    await pool.query(`ALTER TABLE web_orders
+      ADD COLUMN IF NOT EXISTS want_quote BOOLEAN NOT NULL DEFAULT false,
+      ADD COLUMN IF NOT EXISTS quote_no TEXT,
+      ADD COLUMN IF NOT EXISTS invoice_no TEXT,
+      ADD COLUMN IF NOT EXISTS quote_at TIMESTAMPTZ`)
+    await pool.query(`CREATE TABLE IF NOT EXISTS web_order_docs (
+      id SERIAL PRIMARY KEY,
+      order_id INT NOT NULL REFERENCES web_orders(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('quote','invoice')),
+      filename TEXT NOT NULL, data BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (order_id, kind)
     )`)
     await pool.query(`CREATE INDEX IF NOT EXISTS web_orders_status ON web_orders (status, created_at DESC)`)
     await pool.query(`CREATE INDEX IF NOT EXISTS web_order_items_order ON web_order_items (order_id)`)

@@ -6,6 +6,7 @@ import { ensureOrderTables, expireOldOrders } from '@/lib/web-orders-db'
 
 // ── ออเดอร์จากเว็บไซต์ (เฉพาะผู้ดูแลที่ล็อกอินด้วย OTP) ─────────────────────
 const GROUPS: Record<string, string[]> = {
+  quote: ['awaiting_quote'],
   todo: ['slip_uploaded'],
   work: ['paid', 'packed'],
   waiting: ['awaiting_payment', 'rejected'],
@@ -23,15 +24,17 @@ export async function GET(req: NextRequest) {
     ? await pool.query(`SELECT * FROM web_orders WHERE id=$1`, [id])
     : await pool.query(`SELECT * FROM web_orders WHERE status = ANY($1) ORDER BY created_at DESC LIMIT 200`, [GROUPS[g] ?? GROUPS.todo])
   const ids = orders.map(o => o.id)
-  const [{ rows: items }, { rows: slips }, { rows: counts }] = await Promise.all([
+  const [{ rows: items }, { rows: slips }, { rows: counts }, { rows: docs }] = await Promise.all([
     pool.query(`SELECT order_id, item_key, title, qty::float, unit, unit_price::float, total::float, ship_group FROM web_order_items WHERE order_id = ANY($1) ORDER BY id`, [ids]),
     pool.query(`SELECT id, order_id, created_at FROM web_order_slips WHERE order_id = ANY($1) ORDER BY id`, [ids]),
     pool.query(`SELECT status, COUNT(*)::int AS n FROM web_orders GROUP BY status`),
+    pool.query(`SELECT order_id, kind, filename, created_at FROM web_order_docs WHERE order_id = ANY($1)`, [ids]),
   ])
   const c = Object.fromEntries(counts.map(r => [r.status, r.n]))
   const groupCounts = Object.fromEntries(Object.entries(GROUPS).map(([k, st]) => [k, st.reduce((s, x) => s + (c[x] ?? 0), 0)]))
   return NextResponse.json({
-    orders: orders.map(o => ({ ...o, items: items.filter(i => i.order_id === o.id), slips: slips.filter(s => s.order_id === o.id) })),
+    orders: orders.map(o => ({ ...o, items: items.filter(i => i.order_id === o.id), slips: slips.filter(s => s.order_id === o.id),
+      docs: docs.filter(d => d.order_id === o.id).map(d => ({ kind: d.kind, filename: d.filename, created_at: d.created_at })) })),
     counts: groupCounts,
   })
 }
@@ -67,7 +70,7 @@ async function moveStock(client: PoolClient, orderId: number, orderNo: string, d
   }
 }
 
-// PATCH { id, action: paid|reject|packed|shipped|cancel|note, reason?, courier?, tracking?, note? }
+// PATCH { id, action: paid|reject|packed|shipped|cancel|note|docno, reason?, courier?, tracking?, note? }
 export async function PATCH(req: NextRequest) {
   const admin = await getAdmin(req)
   if (!admin) return UNAUTHORIZED()
@@ -110,6 +113,10 @@ export async function PATCH(req: NextRequest) {
         await client.query(`UPDATE web_orders SET status='cancelled', cancelled_at=NOW(), stock_deducted=false,
                               staff_note = CONCAT_WS(' / ', NULLIF(staff_note,''), $2::text) WHERE id=$1`,
           [id, String(b.reason ?? '').slice(0, 200) || `ยกเลิกโดยแอดมิน ${admin}`])
+        break
+      case 'docno': // เลขใบเสนอราคา / เลขใบกำกับ-ใบเสร็จ จาก FlowAccount
+        await client.query(`UPDATE web_orders SET quote_no=$2, invoice_no=$3 WHERE id=$1`,
+          [id, String(b.quote_no ?? '').trim().slice(0, 40) || null, String(b.invoice_no ?? '').trim().slice(0, 40) || null])
         break
       case 'note':
         await client.query(`UPDATE web_orders SET staff_note=$2 WHERE id=$1`, [id, String(b.note ?? '').slice(0, 500) || null])
