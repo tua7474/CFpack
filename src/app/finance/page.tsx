@@ -386,7 +386,7 @@ function DetailModal({ modal, onClose, onSaved }: {
         {showStoreCredit && (
           <div className={`flex justify-between items-center px-4 py-2 border-b ${remaining > 0 ? 'bg-amber-50 border-amber-200' : 'bg-green-50 border-green-200'}`}>
             <span className={`text-xs font-semibold ${remaining > 0 ? 'text-amber-700' : 'text-green-700'}`}>
-              ยอดหักค่าของคงเหลือ
+              ยอดหักค่าของรอตัดบิล
             </span>
             <span className={`text-sm font-bold font-mono ${remaining > 0 ? 'text-amber-700' : 'text-green-700'}`}>
               {fmtAmt(remaining)}
@@ -826,7 +826,7 @@ export default function FinancePage() {
                   </tr>
                   <tr className="bg-[#9b9484] text-white text-left">
                     <th className="px-3 py-2 border-r border-gray-500 whitespace-nowrap">ชื่อสาขา</th>
-                    <th className={`${thBase} bg-amber-600`}>ยอดหักค่าของคงเหลือ</th>
+                    <th className={`${thBase} bg-amber-600`}>ยอดหักค่าของรอตัดบิล</th>
                     <th className={`${thBase} bg-amber-700`}>สลิปหักค่าของ</th>
                     <th className={`${thBase} bg-blue-700`}>แวต</th>
                     <th className={`${thBase} bg-purple-700 border-r-2 border-white/40`}>Fee</th>

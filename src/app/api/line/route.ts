@@ -683,6 +683,37 @@ async function getAllBranchOrders(branchId: number) {
   return rows
 }
 
+// ใบจองค้างชำระที่เก่ากว่า 2 สัปดาห์ก่อน (ก่อนวันอาทิตย์ beforeDate) — ไม่นับบิลพัก/ยกเลิก
+// remaining = ยอดใบจอง − ยอดที่จ่ายไปบางส่วนแล้ว (paid_amount) · ไม่เอายอดหักค่าของมาคำนวณ
+type OldPendingRow = { order_no: string; total_amount: number; paid_amount: number; remaining: number; nv_total: number | null; v_total: number | null; created_at: string }
+async function getOldPendingOrders(branchId: number, beforeDate: string): Promise<OldPendingRow[]> {
+  const { rows } = await pool.query(`
+    SELECT order_no, total_amount::float AS total_amount,
+           COALESCE(paid_amount, 0)::float AS paid_amount,
+           GREATEST(0, total_amount - COALESCE(paid_amount, 0))::float AS remaining,
+           nv_total::float AS nv_total, v_total::float AS v_total, created_at
+    FROM booking_orders
+    WHERE branch_id = $1 AND status != 'cancelled' AND payment_status != 'paid'
+      AND COALESCE(is_on_hold, false) = false
+      AND (created_at AT TIME ZONE 'Asia/Bangkok')::date < $2::date
+    ORDER BY created_at ASC
+  `, [branchId, beforeDate])
+  return (rows as OldPendingRow[]).filter(r => r.remaining > 0)
+}
+
+// ยอดหักค่าของรอตัดบิล = สลิปหักค่าของที่ยืนยันแล้ว ยังไม่ตัดบิล (ค่าเดียวกับคอลัมน์ในหน้าการเงิน)
+async function getStoreCreditPending(branchId: number): Promise<number> {
+  const { rows } = await pool.query(`
+    SELECT COALESCE(SUM(amount), 0)::float AS total
+    FROM slips
+    WHERE status = 'confirmed' AND branch_id = $1
+      AND COALESCE(category, '') NOT IN ('vat', 'fee')
+      AND COALESCE(applied, false) = false
+      AND COALESCE(deducted, false) = false
+  `, [branchId])
+  return Number(rows[0]?.total ?? 0)
+}
+
 async function getCurrentWeekOrders(branchId: number) {
   const { rows } = await pool.query(`
     SELECT order_no, total_amount::float AS total_amount, status, payment_status, created_at
@@ -1618,6 +1649,22 @@ async function handlePostback(data: string, userId: string, replyToken: string, 
     return reply(replyToken, [
       { type: 'image', originalContentUrl: qrUrl, previewImageUrl: qrUrl },
       { type: 'text', text: `💳 PromptPay\n฿${fmt(total)}\n\nรายการ: ${orderNos}\n\nสแกน QR โอนเงินได้เลยครับ\nเสร็จแล้วส่งสลิปในกลุ่มนี้` }
+    ])
+  }
+
+  // QR_OLD:{branchId} — QR ชำระยอดค้างเก่า (เกิน 2 สัปดาห์) · ไม่หักค่าของ · ใช้ยอดที่เหลือหลังจ่ายบางส่วน
+  if (data.startsWith('QR_OLD:')) {
+    const branchId = parseInt(data.split(':')[1])
+    const promptPayId = process.env.PROMPTPAY_ID
+    if (!promptPayId) return reply(replyToken, [{ type: 'text', text: '⚠️ ยังไม่ได้ตั้งค่า PROMPTPAY_ID' }])
+    const old = await getOldPendingOrders(branchId, getWeekStartDate(2))
+    const total = Math.round(old.reduce((s, o) => s + o.remaining, 0) * 100) / 100
+    if (!total) return reply(replyToken, [{ type: 'text', text: '✅ ไม่มียอดค้างเก่าแล้วครับ' }])
+    const qrUrl = promptPayQrUrl(promptPayId, total)
+    const orderNos = old.map(o => `#${o.order_no}`).join(', ')
+    return reply(replyToken, [
+      { type: 'image', originalContentUrl: qrUrl, previewImageUrl: qrUrl },
+      { type: 'text', text: `💳 PromptPay — ค้างชำระเก่า (เกิน 2 สัปดาห์)\n฿${fmt(total)}\n\nรายการ: ${orderNos}\n\nสแกน QR โอนเงินได้เลยครับ\nเสร็จแล้วส่งสลิปในกลุ่มนี้` },
     ])
   }
 
@@ -2668,7 +2715,15 @@ async function handleText(text: string, userId: string, replyToken: string, sour
     let thisWeekSlips:    WeekSlipData = emptySlips
 
     let heldOrders: { order_no: string; total_amount: number; created_at: string; hold_reason: string | null; hold_at: string | null }[] = []
+    let oldPending: OldPendingRow[] = []
+    let creditPending = 0
     if (branchId !== null) {
+      const [oldPend, creditPend] = await Promise.all([
+        getOldPendingOrders(branchId, getWeekStartDate(2)),
+        getStoreCreditPending(branchId),
+      ])
+      oldPending    = oldPend
+      creditPending = creditPend
       const [allOrd, blockedResult, twoSlips, lastSlips, nowSlips, heldOrd] = await Promise.all([
         getAllBranchOrders(branchId),
         checkBlockedFromDB(branchId),
@@ -2746,7 +2801,6 @@ async function handleText(text: string, userId: string, replyToken: string, sour
         return [
           header,
           { type: 'text', text: 'ยังไม่มีใบจอง', size: 'xxs', color: '#aaaaaa', margin: 'none' },
-          ...slipLines,
         ]
       }
 
@@ -2800,19 +2854,17 @@ async function handleText(text: string, userId: string, replyToken: string, sour
         const fmtC = (n: number) => n % 1 === 0 ? n.toLocaleString('th-TH') : fmtAmt(n)
         const excessCredit = Math.max(0, totalCredit - pendingAmt)
         // บรรทัดสุดท้าย: แดง=ยังค้าง, เขียว=หักครบ/เกิน
-        const lastLineText = totalCredit > 0
-          ? (netPending > 0
-              ? `หักค่าของ${fmtC(totalCredit)}=฿${fmtAmt(netPending)}`
-              : `หักค่าของ${fmtC(totalCredit)}=เครดิต${fmtC(excessCredit)}`)
-          : `ค้าง ฿${fmtAmt(pendingAmt)}`
-        const lastLineColor = netPending > 0 ? '#dc2626' : '#16a34a'
+        void fmtC; void excessCredit; void netPending
+        // แสดงแค่ยอดค้าง (ยอด QR ยังหักค่าของเหมือนเดิม)
+        const lastLineText = `ค้าง ฿${fmtAmt(pendingAmt)}`
+        const lastLineColor = '#dc2626'
         const pendingInfo: object[] = [
           { type: 'text', text: `${orders.length} รายการ / ฿${fmtAmt(totalAmt)}`, size: 'xxs', color: '#888888' },
           { type: 'text', text: lastLineText, size: 'xxs', color: lastLineColor, weight: 'bold' },
         ]
         summaryContents.push({ type: 'box', layout: 'vertical', flex: 1, justifyContent: 'center', contents: pendingInfo })
         // แสดงปุ่ม QR เฉพาะเมื่อมียอดสุทธิที่ต้องชำระ
-        if (bId !== null && netPending > 0) {
+        if (bId !== null && pendingAmt > 0) {
           summaryContents.push({
             type: 'box', layout: 'vertical', flex: 0,
             backgroundColor: '#1a3a6c', cornerRadius: '4px',
@@ -2832,14 +2884,70 @@ async function handleText(text: string, userId: string, replyToken: string, sour
         contents: summaryContents,
       }
 
-      return [header, ...orderLines, ...slipLines, summaryRow]
+      void slipLines  // ไม่แสดงแล้ว — ยอดหักค่าของรอตัดบิลแสดงบรรทัดเดียวท้ายการ์ด
+      return [header, ...orderLines, summaryRow]
     }
 
     const twoWeeksRows  = buildOrderRows(twoWeeksOrders, '📅 2 สัปดาห์ก่อน',  'LAST', branchId, twoWeeksAgoSlips, 0)
     const lastWeekRows  = buildOrderRows(lastWeekOrders, '📅 สัปดาห์ที่แล้ว', 'LAST', branchId, lastWeekSlipsEff, 0)
     const thisWeekRows  = buildOrderRows(weekOrders,     '📅 สัปดาห์นี้',     'NOW',  branchId, thisWeekSlipsEff, carryoverToNow)
 
+    // ── ค้างชำระเก่า (เกิน 2 สัปดาห์) — แสดงเฉพาะใบค้าง สีแดง ──────────────────
+    const OLD_MAX = 10
+    const oldTotal = Math.round(oldPending.reduce((s, o) => s + o.remaining, 0) * 100) / 100
+    const oldRows: object[] = oldPending.length === 0 ? [] : [
+      { type: 'box', layout: 'horizontal', paddingTop: '3px', paddingBottom: '2px',
+        contents: [{ type: 'text', text: '📅 ค้างชำระเก่า (เกิน 2 สัปดาห์)', size: 'xxs', color: '#dc2626', weight: 'bold' }] },
+      ...oldPending.slice(0, OLD_MAX).map(o => {
+        const dateStr = new Date(o.created_at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', timeZone: 'Asia/Bangkok' })
+        const partial = o.paid_amount > 0
+        const amtCol = (!partial && o.nv_total != null && o.v_total != null)
+          ? { type: 'box', layout: 'vertical', flex: 3, contents: [
+              { type: 'box', layout: 'horizontal', contents: [
+                { type: 'text', text: 'NV', size: 'xxs', color: '#c05000', flex: 0, weight: 'bold' },
+                { type: 'text', text: fmtAmt(Number(o.nv_total)), size: 'xxs', color: '#c05000', weight: 'bold', flex: 1, align: 'end' },
+              ]},
+              { type: 'box', layout: 'horizontal', contents: [
+                { type: 'text', text: 'V', size: 'xxs', color: '#7b1c1c', flex: 0, weight: 'bold' },
+                { type: 'text', text: fmtAmt(Number(o.v_total)), size: 'xxs', color: '#7b1c1c', weight: 'bold', flex: 1, align: 'end' },
+              ]},
+            ] }
+          : { type: 'box', layout: 'vertical', flex: 3, contents: [
+              { type: 'text', text: fmtAmt(o.remaining), size: 'xxs', color: '#dc2626', weight: 'bold', align: 'end' },
+              ...(partial ? [{ type: 'text', text: `(จ่ายแล้ว ${fmtAmt(o.paid_amount)})`, size: 'xxs', color: '#888888', align: 'end' }] : []),
+            ] }
+        return {
+          type: 'box', layout: 'horizontal',
+          paddingTop: '1px', paddingBottom: '1px', paddingStart: '2px', paddingEnd: '2px',
+          contents: [
+            { type: 'text', text: '⏳', size: 'xxs', flex: 1 },
+            { type: 'text', text: o.order_no, size: 'xxs', color: '#333333', weight: 'bold', flex: 4 },
+            { type: 'text', text: dateStr, size: 'xxs', color: '#888888', flex: 3, align: 'center' },
+            amtCol,
+          ],
+        }
+      }),
+      ...(oldPending.length > OLD_MAX ? [{ type: 'text', text: `และอีก ${oldPending.length - OLD_MAX} รายการ`, size: 'xxs', color: '#dc2626', margin: 'none' }] : []),
+      { type: 'box', layout: 'horizontal', spacing: 'sm', paddingTop: '3px', paddingBottom: '1px',
+        contents: [
+          { type: 'box', layout: 'vertical', flex: 1, justifyContent: 'center', contents: [
+            { type: 'text', text: `${oldPending.length} รายการ`, size: 'xxs', color: '#888888' },
+            { type: 'text', text: `ค้าง ฿${fmtAmt(oldTotal)}`, size: 'xxs', color: '#dc2626', weight: 'bold' },
+          ] },
+          ...(branchId !== null ? [{
+            type: 'box', layout: 'vertical', flex: 0,
+            backgroundColor: '#1a3a6c', cornerRadius: '4px',
+            paddingTop: '4px', paddingBottom: '4px', paddingStart: '8px', paddingEnd: '8px',
+            justifyContent: 'center',
+            action: { type: 'postback', data: `QR_OLD:${branchId}`, displayText: '💳 สร้าง QR ชำระยอดค้างเก่า' },
+            contents: [{ type: 'text', text: '💳 QR', size: 'xxs', color: '#ffffff', align: 'center', weight: 'bold' }],
+          }] : []),
+        ] },
+      { type: 'separator', margin: 'xs', color: '#e5e7eb' },
+    ]
+
     const orderRows: object[] = [
+      ...oldRows,
       ...twoWeeksRows,
       { type: 'separator', margin: 'xs', color: '#e5e7eb' },
       ...lastWeekRows,
@@ -2926,6 +3034,10 @@ async function handleText(text: string, userId: string, replyToken: string, sour
       ...heldSection,
       ...(heldSection.length > 0 ? [{ type: 'separator', margin: 'sm', color: '#e5e7eb' }] : []),
       ...orderRows,
+      ...(creditPending > 0 ? [
+        { type: 'separator', margin: 'xs', color: '#e5e7eb' },
+        { type: 'text', text: `💰 ยอดหักค่าของรอตัดบิล ฿${fmtAmt(creditPending)}`, size: 'xxs', color: '#16a34a', weight: 'bold', margin: 'xs' },
+      ] : []),
       { type: 'separator', margin: 'sm', color: '#d1d5db' },
       threeButtons,
     ]
