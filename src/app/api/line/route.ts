@@ -2899,7 +2899,10 @@ async function handleText(text: string, userId: string, replyToken: string, sour
       { type: 'box', layout: 'horizontal', paddingTop: '3px', paddingBottom: '2px',
         contents: [{ type: 'text', text: '📅 ค้างชำระเก่า (เกิน 2 สัปดาห์)', size: 'xxs', color: '#dc2626', weight: 'bold' }] },
       ...oldPending.slice(0, OLD_MAX).map(o => {
-        const dateStr = new Date(o.created_at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', timeZone: 'Asia/Bangkok' })
+        // วันที่เป็นตัวเลขสั้น ๆ: ปีเดียวกัน = 17/11 · ข้ามปี = 28/12/69 (ปี พ.ศ. 2 หลัก)
+        const [yy, mm, dd] = new Date(o.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }).split('-').map(Number)
+        const nowY = Number(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }).slice(0, 4))
+        const dateStr = `${dd}/${mm}` + (yy !== nowY ? `/${String(yy + 543).slice(-2)}` : '')
         const partial = o.paid_amount > 0
         const amtCol = (!partial && o.nv_total != null && o.v_total != null)
           ? { type: 'box', layout: 'vertical', flex: 3, contents: [
