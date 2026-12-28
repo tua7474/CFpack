@@ -120,6 +120,58 @@ function loadDraft(): Record<number, number> {
 }
 function saveDraft(e: Record<number, number>) {
   localStorage.setItem(DRAFT_KEY, JSON.stringify(e))
+  touchDraft()
+}
+
+// ── ยอดค้างที่ยังไม่ได้บันทึก — เก็บไว้จนกว่าจะกดบันทึก แยกตามสาขา ─────────────
+// cf_draft_ctx = 'new:<branch_id>' (ใบใหม่ของสาขานั้น) หรือ 'edit:<order_no>' (โหมดแก้ไข)
+// เปลี่ยนสาขา → ยอดค้างของสาขาเดิมถูกพักไว้ใน cf_stash_new:<id> แล้วดึงของสาขาใหม่กลับมา
+const CTX_KEY       = 'cf_draft_ctx'
+const TS_KEY        = 'cf_draft_ts'
+const FOY_DRAFT_KEY = 'cf_foy_draft'   // ยอดฝอยที่กรอกค้างในหน้าฝอย แต่ยังไม่ได้กดจอง
+const FOY_KEYS      = ['cf_foy_result', 'cf_foy_items', 'cf_foy_priorities']
+const DRAFT_KEYS    = [DRAFT_KEY, ...FOY_KEYS, 'cf_product_priorities', FOY_DRAFT_KEY, TS_KEY]
+
+function touchDraft() {
+  try { localStorage.setItem(TS_KEY, String(Date.now())) } catch { /* ignore */ }
+}
+function clearDraftKeys() {
+  try {
+    for (const k of DRAFT_KEYS) localStorage.removeItem(k)
+    localStorage.removeItem('cf_foy_pending')
+  } catch { /* ignore */ }
+}
+function switchDraftCtx(ctx: string) {
+  try {
+    const cur = localStorage.getItem(CTX_KEY)
+    if (cur === ctx) return
+    if (cur === null) {
+      // ครั้งแรกหลังอัปเดตระบบ: ยอดฝอยเก่าอาจค้างมาจากโหมดแก้ไข → ล้างเฉพาะฝอย เก็บยอดกล่องไว้
+      for (const k of [...FOY_KEYS, FOY_DRAFT_KEY, 'cf_foy_pending']) localStorage.removeItem(k)
+      localStorage.setItem(CTX_KEY, ctx)
+      return
+    }
+    if (cur.startsWith('new:')) {
+      const stash: Record<string, string> = {}
+      for (const k of DRAFT_KEYS) { const v = localStorage.getItem(k); if (v !== null) stash[k] = v }
+      if (Object.keys(stash).length > 0) localStorage.setItem(`cf_stash_${cur}`, JSON.stringify(stash))
+    }
+    clearDraftKeys()
+    if (ctx.startsWith('new:')) {
+      const raw = localStorage.getItem(`cf_stash_${ctx}`)
+      if (raw) {
+        for (const [k, v] of Object.entries(JSON.parse(raw) as Record<string, string>)) localStorage.setItem(k, v)
+        localStorage.removeItem(`cf_stash_${ctx}`)
+      }
+    }
+    localStorage.setItem(CTX_KEY, ctx)
+  } catch { /* ignore */ }
+}
+function hasQty(o: Record<string, number> | null | undefined) {
+  return !!o && Object.values(o).some(v => Number(v) > 0)
+}
+function readJson<T>(k: string): T | null {
+  try { const v = localStorage.getItem(k); return v ? JSON.parse(v) as T : null } catch { return null }
 }
 
 // ── Build sections (insert subgroup headers) ──────────────────────────────────
@@ -288,47 +340,42 @@ function Booking2Inner() {
   const [isManager, setIsManager]           = useState(false)
   const [allBranches, setAllBranches]       = useState<{ id: number; name: string; color_group: string | null }[]>([])
   const [showBranchSwitch, setShowBranchSwitch] = useState(false)
+  const [restoredTs, setRestoredTs] = useState<number | null>(null)        // ยอดค้างจากครั้งก่อน (เวลาแก้ล่าสุด)
+  const [foyDraftPending, setFoyDraftPending] = useState(false)           // มียอดฝอยกรอกค้างแต่ยังไม่ได้กดจอง
   const [codeInput, setCodeInput]   = useState('')
   const [codeError, setCodeError]   = useState<string | null>(null)
   const [codeLoading, setCodeLoading] = useState(false)
   const [editLoading, setEditLoading] = useState(!!editOrderNo)
   const [editError, setEditError]     = useState<string | null>(null)
 
-  // Load foy result from booking-foy (new order mode only)
-  // ต้องมี cf_foy_pending='1' เท่านั้น — ป้องกัน contamination จาก session เก่า
-  useEffect(() => {
-    if (editOrderNo) return
-    try {
-      const pending = localStorage.getItem('cf_foy_pending')
-      if (pending !== '1') return  // ไม่ได้มาจาก booking-foy → อย่าโหลด
-      localStorage.removeItem('cf_foy_pending')
-      const stored = localStorage.getItem('cf_foy_result')
-      if (stored) setFoyPending(JSON.parse(stored))
-      const storedItems = localStorage.getItem('cf_foy_items')
-      if (storedItems) setFoyItemPending(JSON.parse(storedItems))
-      // Merge foy priorities set in booking-foy into productPriorities
-      const storedFooPrio = localStorage.getItem('cf_foy_priorities')
-      if (storedFooPrio) {
-        const fooPrio = JSON.parse(storedFooPrio) as Record<string, PriorityLevel>
-        setProductPriorities(prev => ({ ...prev, ...fooPrio }))
-      }
-    } catch { /* ignore */ }
-  }, [editOrderNo])
-
   // Load draft / branch session on mount
   // URL params (from LINE group auto-detect) take priority over localStorage
   useEffect(() => {
     if (!editOrderNo) {
-      if (branchIdParam) {
-        // เปิดจาก LINE → ล้าง draft เก่าทิ้ง เริ่มใหม่เสมอ
-        localStorage.removeItem(DRAFT_KEY)
-        localStorage.removeItem('cf_foy_result')
-        localStorage.removeItem('cf_foy_items')
-        localStorage.removeItem('cf_foy_priorities')
-        setPending({})
-      } else {
-        setPending(loadDraft())
+      // ใบใหม่: ดึงยอดค้างที่ยังไม่ได้บันทึกของสาขานี้กลับมา (อยู่จนกว่าจะกดบันทึก)
+      let bid: string | null = branchIdParam
+      if (!bid) {
+        try { const bs = readJson<{ branch_id?: number }>('branch_session'); if (bs?.branch_id) bid = String(bs.branch_id) } catch { /* ignore */ }
       }
+      switchDraftCtx(`new:${bid ?? 'x'}`)
+      const d = loadDraft()
+      setPending(d)
+      const fr = readJson<Record<string, { qty: number; amount: number }>>('cf_foy_result')
+      const fi = readJson<Record<string, number>>('cf_foy_items')
+      const fp = readJson<Record<string, PriorityLevel>>('cf_foy_priorities')
+      setFoyPending(fr ?? {})
+      const itemQty: Record<number, number> = {}
+      for (const [k, v] of Object.entries(fi ?? {})) itemQty[Number(k)] = v
+      setFoyItemPending(itemQty)
+      if (fp) setProductPriorities(prev => ({ ...prev, ...fp }))
+      try { localStorage.removeItem('cf_foy_pending') } catch { /* ignore */ }
+      const fd = readJson<Record<string, number>>(FOY_DRAFT_KEY)
+      setFoyDraftPending(hasQty(fd))
+      const ts = Number(localStorage.getItem(TS_KEY) || 0)
+      // โชว์แถบเตือนเฉพาะยอดที่ค้างมานานกว่า 30 นาที (ไม่กวนตอนสลับหน้ากล่อง ↔ ฝอยระหว่างกรอก)
+      if (ts && Date.now() - ts > 30 * 60 * 1000 && (hasQty(d) || (fr && Object.keys(fr).length > 0) || hasQty(fd))) setRestoredTs(ts)
+    } else {
+      switchDraftCtx(`edit:${editOrderNo}`)
     }
     if (branchNameParam) {
       // มาจาก LINE group → ระบุสาขาได้, non-admin
@@ -404,6 +451,12 @@ function Booking2Inner() {
         // Check for in-session changes saved before navigating to foy
         const editTempKey = `cf_edit_temp_${editOrderNo}`
         const tempRaw = localStorage.getItem(editTempKey)
+        if (!tempRaw) {
+          // เข้ามาแก้ใหม่ (ไม่ได้กลับมาจากหน้าฝอย) → ล้างยอดฝอยที่อาจค้างจากรอบก่อน แล้วใช้ข้อมูลจากระบบ
+          for (const k of [...FOY_KEYS, FOY_DRAFT_KEY, 'cf_foy_pending']) localStorage.removeItem(k)
+        } else {
+          setFoyDraftPending(hasQty(readJson<Record<string, number>>(FOY_DRAFT_KEY)))
+        }
         if (tempRaw) {
           try {
             const parsed = JSON.parse(tempRaw) as Record<string, number>
@@ -505,7 +558,7 @@ function Booking2Inner() {
         // Load priorities from localStorage only (not DB)
         try {
           const stored = localStorage.getItem('cf_product_priorities')
-          if (stored) setProductPriorities(JSON.parse(stored))
+          if (stored) setProductPriorities(prev => ({ ...prev, ...JSON.parse(stored) }))
         } catch { /* ignore */ }
       })
       .catch(() => setLoading(false))
@@ -746,6 +799,20 @@ function Booking2Inner() {
   }, [editOrderNo, pending, router])
 
   const handleSwitchBranch = useCallback((b: { id: number; name: string; color_group: string | null }) => {
+    if (!editOrderNo) {
+      // พักยอดค้างของสาขาเดิม แล้วดึงยอดค้างของสาขาใหม่ (ถ้ามี)
+      switchDraftCtx(`new:${b.id}`)
+      setPending(loadDraft())
+      const fr = readJson<Record<string, { qty: number; amount: number }>>('cf_foy_result')
+      setFoyPending(fr ?? {})
+      const itemQty: Record<number, number> = {}
+      for (const [k, v] of Object.entries(readJson<Record<string, number>>('cf_foy_items') ?? {})) itemQty[Number(k)] = v
+      setFoyItemPending(itemQty)
+      setProductPriorities(readJson<Record<number, PriorityLevel | null>>('cf_product_priorities') ?? {})
+      setFoyDraftPending(hasQty(readJson<Record<string, number>>(FOY_DRAFT_KEY)))
+      setRestoredTs(null)
+      setResetKey(k => k + 1)
+    }
     setBranchInfo({ name: b.name, phone: '' })
     setBranchColorGroup(b.color_group as 'orange' | 'yellow' | 'red' | null)
     setBranchReady(true)
@@ -759,7 +826,7 @@ function Booking2Inner() {
         branch_name: b.name,
       }))
     } catch { /* ignore */ }
-  }, [])
+  }, [editOrderNo])
 
   // ── Qty popup (auto-focus + confirm) ─────────────────────────────────────
   useEffect(() => {
@@ -816,6 +883,37 @@ function Booking2Inner() {
     setProductPriorities({})
     setPriorityMode(null)
     try { localStorage.removeItem('cf_product_priorities') } catch { /* ignore */ }
+  }
+
+  // ล้างยอดค้างที่ยังไม่ได้บันทึก (ใบใหม่) — คืนสต็อคฝอยที่กดจองไว้ก่อนล้าง
+  const handleDiscardDraft = async () => {
+    if (!window.confirm('ล้างยอดที่ยังไม่ได้บันทึกทั้งหมด แล้วเริ่มใบใหม่?')) return
+    const foyItemEntries = Object.entries(foyItemPending).filter(([, q]) => q > 0)
+    try {
+      if (foyItemEntries.length > 0) {
+        await Promise.all(
+          foyItemEntries.map(([idStr, qty]) =>
+            fetch('/api/stock', {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: Number(idStr), action: 'add', qty }),
+            })
+          )
+        )
+      }
+    } catch {
+      setSaveMsg('คืนสต็อคกระดาษฝอยไม่สำเร็จ กรุณาลองใหม่')
+      setTimeout(() => setSaveMsg(null), 3000)
+      return
+    }
+    clearDraftKeys()
+    setPending({})
+    setFoyPending({})
+    setFoyItemPending({})
+    clearAllPriorities()
+    setRestoredTs(null)
+    setFoyDraftPending(false)
+    setResetKey(k => k + 1)
   }
 
   const handleSave = async () => {
@@ -889,10 +987,9 @@ function Booking2Inner() {
         setFoyPending({})
         setFoyItemPending({})
         setResetKey(k => k + 1)
-        localStorage.removeItem(DRAFT_KEY)
-        localStorage.removeItem('cf_foy_result')
-        localStorage.removeItem('cf_foy_items')
-        localStorage.removeItem('cf_foy_priorities')
+        clearDraftKeys()
+        setRestoredTs(null)
+        setFoyDraftPending(false)
         const totalItems = pendingCount + Object.keys(foyPending).length
         setSaveMsg(`บันทึกสำเร็จ ${totalItems} รายการ`)
         clearAllPriorities()
@@ -1621,6 +1718,26 @@ function Booking2Inner() {
           </div>
         </div>
       </header>
+
+      {/* ── แถบเตือนยอดค้างที่ยังไม่ได้บันทึก ── */}
+      {((!editOrderNo && restoredTs) || foyDraftPending) && (
+        <div className="no-print mx-2 mt-2 px-3 py-2 rounded border border-yellow-300 bg-yellow-50 text-sm text-yellow-900 flex flex-wrap items-center gap-x-3 gap-y-1">
+          {!editOrderNo && restoredTs && (
+            <span>📝 มียอดที่ยังไม่ได้บันทึก จากวันที่ {new Date(restoredTs).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} น.</span>
+          )}
+          {foyDraftPending && (
+            <span>⚠️ มียอดกระดาษฝอยที่กรอกไว้ แต่ยังไม่ได้กดจอง{' '}
+              <button onClick={handleFoyNavigate} className="underline font-semibold">ไปกดจองฝอย</button>
+            </span>
+          )}
+          {!editOrderNo && restoredTs && (
+            <button onClick={handleDiscardDraft} disabled={saving}
+              className="ml-auto px-3 py-1 rounded bg-white border border-yellow-400 hover:bg-yellow-100 font-semibold">
+              ล้าง เริ่มใบใหม่
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Main — transform:scale fits A4 to screen (iOS-safe; zoom causes thick borders on Safari) */}
       <main>

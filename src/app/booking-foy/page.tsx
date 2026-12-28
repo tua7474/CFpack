@@ -98,6 +98,7 @@ export default function BookingFoyPage() {
   const [editFoyMode, setEditFoyMode]         = useState(false)
   const [editOrderNo, setEditOrderNo]         = useState<string | null>(null)
   const [originalItems, setOriginalItems]     = useState<Record<number, number>>({})
+  const foyEditedRef = useRef(false)   // ผู้ใช้แก้ยอดในหน้านี้แล้ว → จำยอดค้างอัตโนมัติ
   const [zoom, setZoom]           = useState(1)
   const [resetKey, setResetKey]           = useState(0)
   const [foyPriorities, setFoyPriorities] = useState<Record<number, PriorityLevel | null>>({})
@@ -140,6 +141,29 @@ export default function BookingFoyPage() {
     } catch { /* ignore */ }
     setEditFoyMode(isEditFoy)
   }, [])
+
+  // ดึงยอดฝอยที่กรอกค้างไว้ (ยังไม่ได้กดจอง) กลับมา — ทำหลังโหลดยอดเดิมด้านบน
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('cf_foy_draft')
+      if (raw) {
+        const d = JSON.parse(raw) as Record<string, number>
+        const restored: Record<number, number> = {}
+        for (const [k, v] of Object.entries(d)) if (Number(v) > 0) restored[Number(k)] = Number(v)
+        setPending(restored)
+        foyEditedRef.current = true
+      }
+    } catch { /* ignore */ }
+  }, [])
+
+  // จำยอดที่กรอกอัตโนมัติทุกครั้งที่แก้ (ไม่จองสต็อคจนกว่าจะกดจอง)
+  useEffect(() => {
+    if (!foyEditedRef.current) return
+    try {
+      localStorage.setItem('cf_foy_draft', JSON.stringify(pending))
+      localStorage.setItem('cf_draft_ts', String(Date.now()))
+    } catch { /* ignore */ }
+  }, [pending])
 
   // Scale A4 portrait frame to fit narrow screens.
   // Use document.documentElement.clientWidth (layout viewport) NOT window.innerWidth —
@@ -199,6 +223,7 @@ export default function BookingFoyPage() {
 
   const handleQtyChange = useCallback((id: number, val: string) => {
     const qty = parseInt(val, 10) || 0
+    foyEditedRef.current = true
     setPending(prev =>
       qty > 0
         ? { ...prev, [id]: qty }
@@ -303,6 +328,10 @@ export default function BookingFoyPage() {
       localStorage.setItem('cf_foy_priorities', JSON.stringify(fooPrioToSave))
       // Flag: บอก booking2 ว่า foy data ชุดนี้ส่งมาจาก booking-foy จริงๆ (ไม่ใช่ค้างจาก session เก่า)
       localStorage.setItem('cf_foy_pending', '1')
+      localStorage.setItem('cf_draft_ts', String(Date.now()))
+      // จองแล้ว → ยอดที่กรอกค้างไม่ต้องจำแล้ว
+      foyEditedRef.current = false
+      localStorage.removeItem('cf_foy_draft')
 
       setSaveMsg(entries.length > 0 ? `จองสำเร็จ ${entries.length} รายการ` : 'ยกเลิกกระดาษฝอยสำเร็จ')
       setPending({})
@@ -528,10 +557,14 @@ export default function BookingFoyPage() {
             </span>
           )}
 
-          {/* ปุ่มกลับใบจองสินค้า — เมื่อไม่มีรายการ */}
-          {pendingCount === 0 && !editFoyMode && (
+          {/* ปุ่มกลับใบจองสินค้า — โชว์ตลอดเมื่อเปิดจากใบจอง · ถ้าแก้ยอดค้างไว้ จะกดจองให้อัตโนมัติก่อนกลับ */}
+          {(cameFromBooking || (pendingCount === 0 && !editFoyMode)) && (
             <button
-              onClick={() => router.push(editOrderNo ? `/booking2?edit=${editOrderNo}` : '/booking2')}
+              disabled={saving}
+              onClick={() => {
+                if (foyEditedRef.current && (pendingCount > 0 || editFoyMode)) { handleBook(); return }
+                router.push(editOrderNo ? `/booking2?edit=${editOrderNo}` : '/booking2')
+              }}
               className="px-4 py-1.5 text-sm rounded font-semibold bg-white/20 hover:bg-white/30 text-white border border-white/30 transition-colors">
               ← กลับใบจองสินค้า
             </button>
