@@ -1918,7 +1918,7 @@ function Booking2Inner() {
                                     <div className="no-print self-start flex items-center gap-1">
                                       <button
                                         onClick={() => setVatMode('no-vat')}
-                                        className={`px-1.5 py-0.5 text-[8px] font-bold rounded transition-colors ${vatMode === 'no-vat' ? 'bg-orange-500 text-white' : 'bg-gray-200 text-gray-500 hover:bg-gray-300'}`}>
+                                        className={`px-3 py-1 text-[16px] font-bold rounded transition-colors ${vatMode === 'no-vat' ? 'bg-orange-500 text-white' : 'bg-gray-200 text-gray-500 hover:bg-gray-300'}`}>
                                         โนแวต
                                       </button>
                                       {couponVal > 0 && displayNvTotal > 0 && (
@@ -1929,7 +1929,6 @@ function Booking2Inner() {
                                         </button>
                                       )}
                                     </div>
-                                    <div className="text-[9px] font-extrabold text-gray-500 self-start leading-none">ไม่รวมแวต (฿)</div>
                                     {displayNvTotal > 0 && appliedCouponCol === 'no-vat' && appliedCouponVal > 0 ? (
                                       <div className="w-full flex flex-col items-end gap-0">
                                         <div className="text-[9px] text-gray-400 leading-none line-through">{fmt2(displayNvTotal)}</div>
@@ -1949,7 +1948,7 @@ function Booking2Inner() {
                                     <div className="no-print self-start flex items-center gap-1">
                                       <button
                                         onClick={() => setVatMode('vat')}
-                                        className={`px-1.5 py-0.5 text-[8px] font-bold rounded transition-colors ${vatMode === 'vat' ? 'bg-[#9b9484] text-white' : 'bg-gray-200 text-gray-500 hover:bg-gray-300'}`}>
+                                        className={`px-3 py-1 text-[16px] font-bold rounded transition-colors ${vatMode === 'vat' ? 'bg-[#9b9484] text-white' : 'bg-gray-200 text-gray-500 hover:bg-gray-300'}`}>
                                         รวมแวต
                                       </button>
                                       {couponVal > 0 && displayVTotal > 0 && (
@@ -1960,7 +1959,6 @@ function Booking2Inner() {
                                         </button>
                                       )}
                                     </div>
-                                    <div className="text-[9px] font-extrabold text-gray-500 self-start leading-none">รวมแวต 7% (฿)</div>
                                     {displayVTotal > 0 && appliedCouponCol === 'vat' && appliedCouponVal > 0 ? (
                                       <div className="w-full flex flex-col items-end gap-0">
                                         <div className="text-[9px] text-gray-400 leading-none line-through">{fmt2(displayVTotal)}</div>
@@ -1983,7 +1981,7 @@ function Booking2Inner() {
                               <td key={`${si}-ip6a`} colSpan={4} rowSpan={3}
                                 className={`${base} p-1 bg-gray-50 align-middle overflow-hidden`}>
                                 <div className="flex flex-col items-center justify-center h-full gap-0.5">
-                                  <div className="text-[7px] text-gray-400 leading-none">วันที่</div>
+                                  <div className="text-[14px] text-gray-400 leading-none">วันที่</div>
                                   <div className="text-[20px] font-extrabold text-gray-500 leading-none text-center truncate w-full">
                                     {today}
                                   </div>
@@ -1993,7 +1991,7 @@ function Booking2Inner() {
                               <td key={`${si}-ip5a`} colSpan={2} rowSpan={3}
                                 className={`${base} p-1 bg-gray-50 align-middle overflow-hidden`}>
                                 <div className="flex flex-col items-center justify-center h-full gap-0.5">
-                                  <div className="text-[7px] text-gray-400 leading-none">วันที่</div>
+                                  <div className="text-[14px] text-gray-400 leading-none">วันที่</div>
                                   <div className="text-[20px] font-extrabold text-gray-500 leading-none text-center truncate w-full">
                                     {today}
                                   </div>
@@ -2002,7 +2000,7 @@ function Booking2Inner() {
                               <td key={`${si}-ip5b`} colSpan={2} rowSpan={3}
                                 className={`${base} p-1 align-middle ${withdrawalTypeId === null && !isAutoForced ? 'bg-red-50' : 'bg-white'}`}>
                                 <div className="flex flex-col justify-center h-full gap-0.5">
-                                  <div className="text-[7px] text-gray-500 font-semibold leading-none">เบิกของ</div>
+                                  <div className="text-[14px] text-gray-500 font-semibold leading-none">เบิกของ</div>
                                   <select
                                     value={withdrawalTypeId ?? ''}
                                     disabled={isAutoForced}
@@ -2017,14 +2015,12 @@ function Booking2Inner() {
                                       setSourceType(src)
                                       if ((src === 'โรงกล่อง' || src === 'โรงบับเบิล') && vehicleType !== 'รับเอง' && vehicleType !== 'รถโรงงาน') setVehicleType('')
                                     }}
-                                    className={`w-full border-2 rounded font-bold text-[13px] h-8 px-0.5 focus:outline-none ${isAutoForced ? 'bg-blue-50 border-blue-400 text-blue-700 opacity-90' : withdrawalTypeId === null ? 'bg-white border-red-400 text-red-500' : 'bg-white border-gray-400 text-gray-500'}`}>
+                                    className={`w-full border-2 rounded font-bold text-[26px] leading-none h-11 px-0.5 focus:outline-none ${isAutoForced ? 'bg-blue-50 border-blue-400 text-blue-700 opacity-90' : withdrawalTypeId === null ? 'bg-white border-red-400 text-red-500' : 'bg-white border-gray-400 text-gray-500'}`}>
                                     <option value="" disabled>— เลือก —</option>
                                     {allowedWithdrawalTypes.map(wt => (
                                       <option key={wt.id} value={wt.id}>{wt.name}</option>
                                     ))}
                                   </select>
-                                  {withdrawalTypeId === null && !isAutoForced && <div className="text-[7px] text-red-500 leading-none">กรุณาเลือก</div>}
-                                  {isAutoForced && <div className="text-[7px] text-blue-600 leading-none">ระบบกำหนดอัตโนมัติ</div>}
                                 </div>
                               </td>,
                             ]
@@ -2052,18 +2048,16 @@ function Booking2Inner() {
                               <td key={`${si}-ip8b`} colSpan={2} rowSpan={3}
                                 className={`${base} p-1 align-middle ${(vehicleType === '' || cannotBook25k) ? 'bg-red-50' : 'bg-white'}`}>
                                 <div className="flex flex-col justify-center h-full gap-0.5">
-                                  <div className="text-[7px] text-gray-500 font-semibold leading-none">จัดส่ง</div>
+                                  <div className="text-[14px] text-gray-500 font-semibold leading-none">จัดส่ง</div>
                                   <select value={vehicleType}
                                     disabled={isAutoForced}
                                     onChange={e => setVehicleType(e.target.value)}
-                                    className={`w-full border-2 rounded font-bold text-[13px] h-8 px-0.5 focus:outline-none ${isAutoForced ? 'bg-blue-50 border-blue-400 text-blue-700 opacity-90' : (vehicleType === '' || cannotBook25k) ? 'bg-white border-red-400 text-red-500' : 'bg-white border-gray-400 text-gray-500'}`}>
+                                    className={`w-full border-2 rounded font-bold text-[26px] leading-none h-11 px-0.5 focus:outline-none ${isAutoForced ? 'bg-blue-50 border-blue-400 text-blue-700 opacity-90' : (vehicleType === '' || cannotBook25k) ? 'bg-white border-red-400 text-red-500' : 'bg-white border-gray-400 text-gray-500'}`}>
                                     <option value="" disabled>— เลือก —</option>
                                     {allowedDeliveryMethods.map(d => (
                                       <option key={d.id} value={d.name}>{d.name}</option>
                                     ))}
                                   </select>
-                                  {vehicleType === '' && <div className="text-[7px] text-red-500 leading-none">กรุณาเลือก</div>}
-                                  {isAutoForced && <div className="text-[7px] text-blue-600 leading-none">ระบบกำหนดอัตโนมัติ</div>}
                                   {cannotBook25k && (
                                     <div className="text-[7px] text-red-600 font-bold leading-tight">
                                       จองไม่ได้ — ยอดไม่ถึง 60,000
