@@ -660,8 +660,17 @@ function Booking2Inner() {
     }
     if (foyAmt > 0) hasNonBubble = true
 
-    if (hasBubble && !hasNonBubble && bubbleUnits > 20) {
-      // บับเบิลล้วน > 20 units → auto-force โรงBB + BBส่งตรง/รับเอง + โนแวต
+    // โรงBB / BBส่งตรง เลือกได้เฉพาะบับเบิลล้วนเต็มคัน (120 ลูกขึ้นไป) — ไม่ครบ = ล้างค่าที่เลือกไว้
+    const bbFullTruck = hasBubble && !hasNonBubble && bubbleUnits >= 120
+    if (!bbFullTruck) {
+      const curWT = withdrawalTypes.find(w => w.id === withdrawalTypeId)
+      if (curWT?.name.includes('BB')) setWithdrawalTypeId(null)
+      if (vehicleType.includes('BBส่งตรง')) setVehicleType('')
+      if (sourceType === 'โรงบับเบิล') setSourceType('')
+    }
+
+    if (bbFullTruck) {
+      // บับเบิลล้วนเต็มคัน (120+ units) → auto-force โรงBB + BBส่งตรง/รับเอง + โนแวต
       const bbWT = withdrawalTypes.find(w => w.name.includes('BB'))
       if (bbWT && withdrawalTypeId !== bbWT.id) setWithdrawalTypeId(bbWT.id)
       if (sourceType !== 'โรงบับเบิล') setSourceType('โรงบับเบิล')
@@ -669,8 +678,8 @@ function Booking2Inner() {
         const bbDelivery = deliveryMethods.find(d => d.name.includes('BBส่งตรง'))
         if (bbDelivery && vehicleType !== bbDelivery.name) setVehicleType(bbDelivery.name)
       }
-    } else if (hasBubble && !hasNonBubble && bubbleUnits <= 20 && bubbleUnits > 0) {
-      // บับเบิลล้วน ≤ 20 units — reset ค่าที่ไม่อนุญาต (ข้ามถ้ารับเอง)
+    } else if (hasBubble && !hasNonBubble && bubbleUnits > 0) {
+      // บับเบิลล้วนไม่ครบเต็มคัน (< 120 units) — reset ค่าที่ไม่อนุญาต (ข้ามถ้ารับเอง)
       if (!vehicleType.includes('รับเอง')) {
         const curWT = withdrawalTypes.find(w => w.id === withdrawalTypeId)
         if (curWT?.name.includes('โรงกล่อง')) setWithdrawalTypeId(null)
@@ -1157,10 +1166,11 @@ function Booking2Inner() {
     }
   }
   if (Object.values(foyPending).some(d => d.amount > 0)) _hasNonBB = true
-  const canBubbleNoVat = _hasBB && !_hasNonBB && isBBDirectMode
-  // บับเบิลบังคับแวต: มีบับเบิลในออเดอร์ + ไม่ใช่โรงBB (BBส่งตรง/รับเอง)
-  const bubbleForceVat: boolean = _hasBB && !isBBDirectMode
-  const _isBubbleForcedMode = _hasBB && !_hasNonBB && _totalBubbleUnits > 20
+  // โนแวต + แถบส้ม (บับเบิล 4 หมวด): บับเบิลล้วน + เต็มคัน 120 ลูกขึ้นไป + โรงBB (BBส่งตรง/รับเอง)
+  const canBubbleNoVat = _hasBB && !_hasNonBB && _totalBubbleUnits >= 120 && isBBDirectMode
+  // ขาดข้อใดข้อหนึ่ง → บับเบิลบังคับแวต (×1.07) และไม่มีแถบส้ม
+  const bubbleForceVat: boolean = _hasBB && !canBubbleNoVat
+  const _isBubbleForcedMode = _hasBB && !_hasNonBB && _totalBubbleUnits >= 120
   const _isBubbleFullTruck  = _isBubbleForcedMode && isBBDirectMode && _totalBubbleUnits >= 120 && _totalBubbleUnits <= 128
   // แถมฟรี 8 units: 65g×4 → 130g×2 → 32.5g×8 (excl-VAT price)
   let _freeDiscountExclVat = 0
@@ -1316,14 +1326,15 @@ function Booking2Inner() {
   if (foyTotal > 0) hasNonBubbleInOrder = true
 
   const isBubbleOnly        = hasBubbleItems && !hasNonBubbleInOrder
-  const isBubbleForcedMode  = isBubbleOnly && totalBubbleUnits > 20   // บับเบิลล้วน > 20 units → lock โรงBB + BBส่งตรง/รับเอง
+  const isBubbleForcedMode  = isBubbleOnly && totalBubbleUnits >= 120   // บับเบิลล้วนเต็มคัน 120+ units → lock โรงBB + BBส่งตรง/รับเอง
   const isBubbleOnlyLow     = isBubbleOnly && !isBubbleForcedMode && bubbleTotalAmt > 0
   const autoForceBubble     = isBubbleForcedMode
   const isBoxOnlyLow        = !hasNonBoxItems && boxTotal > 0 && boxTotal < 20000
   const isAutoForced        = autoForceFactory || autoForceWarehouse || autoForceBubble
 
   // กรองตัวเลือกตามเงื่อนไข
-  const allowedWithdrawalTypes = isPickup
+  // โรงBB เลือกได้เฉพาะบับเบิลล้วนเต็มคัน (isBubbleForcedMode) — กรณีอื่นตัดออกทุกกรณี
+  const allowedWithdrawalTypes = (isPickup
     ? withdrawalTypes
     : isBubbleForcedMode
       ? withdrawalTypes.filter(w => w.name.includes('BB'))
@@ -1332,11 +1343,13 @@ function Booking2Inner() {
         : isBoxOnlyLow
           ? withdrawalTypes.filter(w => !w.name.includes('BB'))
           : withdrawalTypes
+  ).filter(w => isBubbleForcedMode || !w.name.includes('BB'))
+  // BBส่งตรง เลือกได้เฉพาะบับเบิลล้วนเต็มคัน
   const allowedDeliveryMethods = isBubbleForcedMode
     ? deliveryMethods.filter(d => d.name.includes('BBส่งตรง') || d.name.includes('รับเอง'))
-    : (!isPickup && (isBubbleOnlyLow || isBoxOnlyLow))
+    : ((!isPickup && (isBubbleOnlyLow || isBoxOnlyLow))
       ? deliveryMethods.filter(d => !d.name.includes('BBส่งตรง') && !d.name.includes('กล่องส่งตรง'))
-      : deliveryMethods
+      : deliveryMethods.filter(d => !d.name.includes('BBส่งตรง')))
 
   let bubbleWarning: string | null = null
   let bubbleBlocking = false
