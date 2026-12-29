@@ -1327,6 +1327,8 @@ function Booking2Inner() {
 
   const isBubbleOnly        = hasBubbleItems && !hasNonBubbleInOrder
   const isBubbleForcedMode  = isBubbleOnly && totalBubbleUnits >= 120   // บับเบิลล้วนเต็มคัน 120+ units → lock โรงBB + BBส่งตรง/รับเอง
+  // บับเบิลล้วนเต็มคัน → รายการอื่นนอกจากบับเบิล 4 หมวด (รวมกระดาษฝอย) เป็นสีเทา ลงจำนวนไม่ได้
+  const lockNonBubble       = isBubbleForcedMode && !stockPrintMode
   const isBubbleOnlyLow     = isBubbleOnly && !isBubbleForcedMode && bubbleTotalAmt > 0
   const autoForceBubble     = isBubbleForcedMode
   const isBoxOnlyLow        = !hasNonBoxItems && boxTotal > 0 && boxTotal < 20000
@@ -1475,6 +1477,11 @@ function Booking2Inner() {
   return (
     <div className="min-h-screen bg-gray-100 print:bg-white">
       <style>{`
+        /* บับเบิลล้วนเต็มคัน: รายการอื่นเป็นสีเทา กดไม่ได้ (เฉพาะหน้าจอ ไม่กระทบใบพิมพ์) */
+        @media screen {
+          td[data-lock="1"] { background-color: #d1d5db !important; color: #9ca3af !important; cursor: not-allowed !important; }
+          td[data-lock="1"] * { color: #9ca3af !important; pointer-events: none; }
+        }
         .foy-print-frame { display: none; }
         .vat-split-print-frame { display: none; }
 
@@ -1740,7 +1747,7 @@ function Booking2Inner() {
           )}
           {foyDraftPending && (
             <span>⚠️ มียอดกระดาษฝอยที่กรอกไว้ แต่ยังไม่ได้กดจอง{' '}
-              <button onClick={handleFoyNavigate} className="underline font-semibold">ไปกดจองฝอย</button>
+              <button onClick={lockNonBubble ? undefined : handleFoyNavigate} data-lock={lockNonBubble ? '1' : undefined} className="underline font-semibold">ไปกดจองฝอย</button>
             </span>
           )}
           {!editOrderNo && restoredTs && (
@@ -2015,7 +2022,7 @@ function Booking2Inner() {
                                       setSourceType(src)
                                       if ((src === 'โรงกล่อง' || src === 'โรงบับเบิล') && vehicleType !== 'รับเอง' && vehicleType !== 'รถโรงงาน') setVehicleType('')
                                     }}
-                                    className={`w-full border-2 rounded font-bold text-[26px] leading-none h-11 px-0.5 focus:outline-none ${isAutoForced ? 'bg-blue-50 border-blue-400 text-blue-700 opacity-90' : withdrawalTypeId === null ? 'bg-white border-red-400 text-red-500' : 'bg-white border-gray-400 text-gray-500'}`}>
+                                    className={`w-full border-2 rounded font-bold text-[13px] h-8 px-0.5 focus:outline-none ${isAutoForced ? 'bg-blue-50 border-blue-400 text-blue-700 opacity-90' : withdrawalTypeId === null ? 'bg-white border-red-400 text-red-500' : 'bg-white border-gray-400 text-gray-500'}`}>
                                     <option value="" disabled>— เลือก —</option>
                                     {allowedWithdrawalTypes.map(wt => (
                                       <option key={wt.id} value={wt.id}>{wt.name}</option>
@@ -2052,7 +2059,7 @@ function Booking2Inner() {
                                   <select value={vehicleType}
                                     disabled={isAutoForced}
                                     onChange={e => setVehicleType(e.target.value)}
-                                    className={`w-full border-2 rounded font-bold text-[26px] leading-none h-11 px-0.5 focus:outline-none ${isAutoForced ? 'bg-blue-50 border-blue-400 text-blue-700 opacity-90' : (vehicleType === '' || cannotBook25k) ? 'bg-white border-red-400 text-red-500' : 'bg-white border-gray-400 text-gray-500'}`}>
+                                    className={`w-full border-2 rounded font-bold text-[13px] h-8 px-0.5 focus:outline-none ${isAutoForced ? 'bg-blue-50 border-blue-400 text-blue-700 opacity-90' : (vehicleType === '' || cannotBook25k) ? 'bg-white border-red-400 text-red-500' : 'bg-white border-gray-400 text-gray-500'}`}>
                                     <option value="" disabled>— เลือก —</option>
                                     {allowedDeliveryMethods.map(d => (
                                       <option key={d.id} value={d.name}>{d.name}</option>
@@ -2125,7 +2132,7 @@ function Booking2Inner() {
                             const catBg = '#f97316'
                             return [
                               <td key={`${si}-fc`} colSpan={4}
-                                onClick={handleFoyNavigate}
+                                onClick={lockNonBubble ? undefined : handleFoyNavigate} data-lock={lockNonBubble ? '1' : undefined}
                                 style={{ backgroundColor: catBg }}
                                 className="border px-2 py-px text-[10px] font-bold text-white cursor-pointer print-sg">
                                 <div className="flex items-center justify-between gap-1 w-full">
@@ -2145,25 +2152,26 @@ function Booking2Inner() {
                             const displayPrice  = stockPrintMode ? foyWp : foyPrice
                             const displayAmount = stockPrintMode ? foyStock * foyWp : cell.amount
                             return [
-                              <td key={`${si}-fin`} onClick={handleFoyNavigate} style={{ backgroundColor: itemBg }} className="border border-gray-300 px-1 py-px text-gray-700 overflow-hidden cursor-pointer">
+                              <td key={`${si}-fin`} onClick={lockNonBubble ? undefined : handleFoyNavigate} data-lock={lockNonBubble ? '1' : undefined} style={{ backgroundColor: itemBg }} className="border border-gray-300 px-1 py-px text-gray-700 overflow-hidden cursor-pointer">
                                 <div className="flex items-center justify-between gap-0.5">
                                   <span className="truncate">{cell.model_name}</span>
                                   {foyStock > 0 && <span className="text-[8px] text-blue-400 font-semibold shrink-0 whitespace-nowrap">{foyStock.toLocaleString('th-TH')}</span>}
                                 </div>
                               </td>,
-                              <td key={`${si}-fip`} onClick={handleFoyNavigate} style={{ backgroundColor: itemBg }} className="border border-gray-300 px-1 py-px text-right text-gray-400 cursor-pointer price-col">
+                              <td key={`${si}-fip`} onClick={lockNonBubble ? undefined : handleFoyNavigate} data-lock={lockNonBubble ? '1' : undefined} style={{ backgroundColor: itemBg }} className="border border-gray-300 px-1 py-px text-right text-gray-400 cursor-pointer price-col">
                                 {displayPrice > 0 ? displayPrice.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : ''}
                               </td>,
-                              <td key={`${si}-fiq`} onClick={handleFoyNavigate} style={{ backgroundColor: itemBg }} className="border border-gray-300 px-1 py-px text-right font-semibold text-gray-700 cursor-pointer">
+                              <td key={`${si}-fiq`} onClick={lockNonBubble ? undefined : handleFoyNavigate} data-lock={lockNonBubble ? '1' : undefined} style={{ backgroundColor: itemBg }} className="border border-gray-300 px-1 py-px text-right font-semibold text-gray-700 cursor-pointer">
                                 {displayQty > 0 ? displayQty : ''}
                               </td>,
-                              <td key={`${si}-fit`} onClick={handleFoyNavigate} style={{ backgroundColor: itemBg }} className="border border-gray-300 px-1 py-px text-right text-gray-700 cursor-pointer price-col">
+                              <td key={`${si}-fit`} onClick={lockNonBubble ? undefined : handleFoyNavigate} data-lock={lockNonBubble ? '1' : undefined} style={{ backgroundColor: itemBg }} className="border border-gray-300 px-1 py-px text-right text-gray-700 cursor-pointer price-col">
                                 {fmt2(displayAmount)}
                               </td>,
                             ]
                           }
 
                           const { product: p } = cell
+                          const isLocked   = lockNonBubble && !BUBBLE_GROUPS_SET.has(p.group_name)
                           const price      = (BUBBLE_GROUPS_SET.has(p.group_name) && bubbleForceVat)
                             ? Math.round(getProductPrice(p.price) * 1.07 * 100) / 100
                             : getProductPrice(p.price)
@@ -2177,7 +2185,7 @@ function Booking2Inner() {
                             // This branch only fires when foyPending is empty (no rows injected).
                             const bg = sec.is_vat_included ? 'bg-gray-200 text-gray-500' : 'bg-orange-50 text-gray-500'
                             return [
-                              <td key={`${si}-pn`} onClick={handleFoyNavigate} colSpan={4} className={`border border-gray-300 px-1 py-px ${bg} overflow-hidden cursor-pointer`}>
+                              <td key={`${si}-pn`} onClick={lockNonBubble ? undefined : handleFoyNavigate} data-lock={lockNonBubble ? '1' : undefined} colSpan={4} className={`border border-gray-300 px-1 py-px ${bg} overflow-hidden cursor-pointer`}>
                                 <div className="flex items-center gap-1">
                                   <span className="truncate">{p.product_name}</span>
                                   <span className="text-[9px] text-teal-700 ml-2 shrink-0">→</span>
@@ -2205,8 +2213,8 @@ function Booking2Inner() {
 
                           return [
                             // ชื่อสินค้า
-                            <td key={`${si}-pn`}
-                              onClick={canClickPrio ? () => handlePriorityClick(p.id) : undefined}
+                            <td key={`${si}-pn`} data-lock={isLocked ? '1' : undefined}
+                              onClick={canClickPrio && !isLocked ? () => handlePriorityClick(p.id) : undefined}
                               className={`border border-gray-300 px-1 py-px ${nameBg} ${pendingRing} ${prioBorderCls} relative overflow-hidden${canClickPrio ? ' cursor-pointer select-none' : ''}`}
                               title={p.product_name}>
                               {p.stock_qty !== null && p.stock_qty !== undefined && (
@@ -2218,12 +2226,12 @@ function Booking2Inner() {
                             </td>,
 
                             // ราคา/หน่วย
-                            <td key={`${si}-pp`} className={`border border-gray-300 px-1 py-px text-right price-col ${nameBg}`}>
+                            <td key={`${si}-pp`} data-lock={isLocked ? '1' : undefined} className={`border border-gray-300 px-1 py-px text-right price-col ${nameBg}`}>
                               {p.price ? price.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : '–'}
                             </td>,
 
                             // จำนวน
-                            <td key={`${si}-pq`} className={`border border-gray-300 p-0 ${qtyBg}`}>
+                            <td key={`${si}-pq`} data-lock={isLocked ? '1' : undefined} className={`border border-gray-300 p-0 ${qtyBg}`}>
                               {p.price && (
                                 stockPrintMode ? (
                                   <div className={`w-full px-1 py-px text-[13px] text-right ${qty > 0 ? 'font-semibold' : ''}`}>
@@ -2238,8 +2246,9 @@ function Booking2Inner() {
                                     onChange={() => {}}
                                     key={`qty-${p.id}-${resetKey}`}
                                     readOnly
-                                    onFocus={() => setQtyPopup({ id: p.id, name: p.product_name, subgroupName: p.subgroup_name, stockQty: parseFloat(String(p.stock_qty ?? '0')) || 0, accent: sec.is_vat_included ? '#f0f9ff' : '#fff7ed' })}
-                                    onClick={() => setQtyPopup({ id: p.id, name: p.product_name, subgroupName: p.subgroup_name, stockQty: parseFloat(String(p.stock_qty ?? '0')) || 0, accent: sec.is_vat_included ? '#f0f9ff' : '#fff7ed' })}
+                                    disabled={isLocked}
+                                    onFocus={isLocked ? undefined : () => setQtyPopup({ id: p.id, name: p.product_name, subgroupName: p.subgroup_name, stockQty: parseFloat(String(p.stock_qty ?? '0')) || 0, accent: sec.is_vat_included ? '#f0f9ff' : '#fff7ed' })}
+                                    onClick={isLocked ? undefined : () => setQtyPopup({ id: p.id, name: p.product_name, subgroupName: p.subgroup_name, stockQty: parseFloat(String(p.stock_qty ?? '0')) || 0, accent: sec.is_vat_included ? '#f0f9ff' : '#fff7ed' })}
                                     className={`w-full px-1 py-px text-[13px] text-gray-900 text-right bg-transparent focus:outline-none cursor-pointer ${hasPending ? 'font-semibold' : ''}`}
                                   />
                                 )
@@ -2247,7 +2256,7 @@ function Booking2Inner() {
                             </td>,
 
                             // รวม
-                            <td key={`${si}-pt`} className={`border border-gray-300 px-1 py-px text-right price-col ${nameBg}`}>
+                            <td key={`${si}-pt`} data-lock={isLocked ? '1' : undefined} className={`border border-gray-300 px-1 py-px text-right price-col ${nameBg}`}>
                               {total > 0 ? fmt2(total) : ''}
                             </td>,
                           ]
