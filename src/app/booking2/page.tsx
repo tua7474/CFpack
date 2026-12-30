@@ -285,6 +285,76 @@ function getBubbleUnits(product_name: string): number {
   return 0
 }
 
+// ── เงื่อนไข 3 โรงงาน: โรงBB / โรงกล่อง / โรงกระบอก ─────────────────────────────
+// โรงBB    : บับเบิลล้วน 4 หมวด + (≥120 ยูนิต หรือ มีซองPPกันกระแทก และยอดก่อนแวต ≥12,000)
+// โรงกล่อง : กล่องล้วน 4 หมวด ยอดก่อนแวต ≥24,000
+// โรงกระบอก: กระบอกล้วน (ไม่มีฝา) นับรวมตามขนาดนิ้ว นิ้วละ ≥500 กระบอก และยอดก่อนแวต >15,000
+type FactoryKind = 'bb' | 'box' | 'tube'
+const BOX_FACTORY_GROUPS = new Set(['กล่อง', 'กล่อง Thank You', 'กล่องผลไม้ 5 ชั้น', 'กล่อง 5 ชั้น'])
+const FACTORY_META: Record<FactoryKind, { wt: string; dlv: string; src: 'โรงบับเบิล' | 'โรงกล่อง' | 'โรงกระบอก' }> = {
+  bb:   { wt: 'BB',        dlv: 'BBส่งตรง',     src: 'โรงบับเบิล' },
+  box:  { wt: 'โรงกล่อง',   dlv: 'กล่องส่งตรง',   src: 'โรงกล่อง' },
+  tube: { wt: 'โรงกระบอก', dlv: 'กระบอกส่งตรง', src: 'โรงกระบอก' },
+}
+const FACTORY_KINDS: FactoryKind[] = ['bb', 'box', 'tube']
+const factoryOfWT  = (name: string): FactoryKind | null => FACTORY_KINDS.find(k => name.includes(FACTORY_META[k].wt)) ?? null
+const factoryOfDlv = (name: string): FactoryKind | null => FACTORY_KINDS.find(k => name.includes(FACTORY_META[k].dlv)) ?? null
+const isTubeProduct = (p: { group_name: string; subgroup_name: string }) => p.subgroup_name === 'กระบอก' || p.group_name === 'กระบอก'
+const isCapProduct  = (p: { group_name: string; subgroup_name: string }) => p.subgroup_name === 'ฝาปิดกระบอก' || p.group_name === 'ฝาปิดกระบอก'
+function inFactoryGroup(p: { group_name: string; subgroup_name: string }, k: FactoryKind) {
+  if (k === 'bb')  return BUBBLE_GROUPS_SET.has(p.group_name)
+  if (k === 'box') return BOX_FACTORY_GROUPS.has(p.group_name)
+  return isTubeProduct(p)
+}
+function tubeInchLabel(name: string) {
+  const m = name.match(/(\d+(?:\.\d+)?)\s*(?:นิ้ว|")/)
+  return m ? `${m[1]} นิ้ว` : name
+}
+interface FactoryCalc {
+  factory: FactoryKind | null
+  bbOnly: boolean; bbUnits: number; bbAmt: number; hasPP: boolean
+  boxOnly: boolean; boxAmt: number
+  tubeOnly: boolean; tubeWithCaps: boolean; tubeAmt: number
+  tubeShort: { inch: string; need: number }[]
+}
+function calcFactory(
+  products: CatalogProduct[], pending: Record<number, number>, hasFoy: boolean,
+  priceOf: (p: CatalogProduct) => number,
+): FactoryCalc {
+  let nBB = 0, nBox = 0, nTube = 0, nCap = 0, nOther = hasFoy ? 1 : 0
+  let bbUnits = 0, bbAmt = 0, boxAmt = 0, tubeAmt = 0, hasPP = false
+  const tubeByInch: Record<string, number> = {}
+  for (const p of products) {
+    const qty = pending[p.id] ?? 0
+    if (qty <= 0) continue
+    const val = qty * priceOf(p)
+    if (BUBBLE_GROUPS_SET.has(p.group_name)) {
+      nBB++; bbAmt += val; bbUnits += qty * getBubbleUnits(p.product_name)
+      if (p.group_name === 'ซองPPกันกระแทก') hasPP = true
+    } else if (BOX_FACTORY_GROUPS.has(p.group_name)) { nBox++; boxAmt += val }
+    else if (isTubeProduct(p)) {
+      nTube++; tubeAmt += val
+      const k = tubeInchLabel(p.product_name)
+      tubeByInch[k] = (tubeByInch[k] ?? 0) + qty
+    }
+    else if (isCapProduct(p)) nCap++
+    else nOther++
+  }
+  const bbOnly   = nBB > 0 && nBox + nTube + nCap + nOther === 0
+  const boxOnly  = nBox > 0 && nBB + nTube + nCap + nOther === 0
+  const tubeOnly = nTube > 0 && nBB + nBox + nCap + nOther === 0
+  const tubeWithCaps = nTube > 0 && nCap > 0 && nBB + nBox + nOther === 0
+  const tubeShort = Object.entries(tubeByInch).filter(([, q]) => q < 500).map(([inch, q]) => ({ inch, need: 500 - q }))
+  const bbQual   = bbOnly && (bbUnits >= 120 || (hasPP && bbAmt >= 12000))
+  const boxQual  = boxOnly && boxAmt >= 24000
+  const tubeQual = tubeOnly && tubeShort.length === 0 && tubeAmt > 15000
+  return {
+    factory: bbQual ? 'bb' : boxQual ? 'box' : tubeQual ? 'tube' : null,
+    bbOnly, bbUnits, bbAmt, hasPP, boxOnly, boxAmt, tubeOnly, tubeWithCaps, tubeAmt, tubeShort,
+  }
+}
+const fmtBaht = (n: number) => n.toLocaleString('th-TH', { maximumFractionDigits: 2 })
+
 function fmt2(n: number) {
   if (!n) return ''
   return n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -320,7 +390,7 @@ function Booking2Inner() {
   const [branchColorGroup, setBranchColorGroup] = useState<'orange' | 'yellow' | 'red' | null>(null)
   const [stockPrintMode, setStockPrintMode]     = useState(false)
   const [compactPrintMode, setCompactPrintMode] = useState(false)
-  const [sourceType, setSourceType]   = useState<'โกดัง' | 'หน้าร้าน' | 'โรงกล่อง' | 'โรงบับเบิล' | ''>('')
+  const [sourceType, setSourceType]   = useState<'โกดัง' | 'หน้าร้าน' | 'โรงกล่อง' | 'โรงบับเบิล' | 'โรงกระบอก' | ''>('')
   const [vehicleType, setVehicleType] = useState<string>('')
   const [deliveryMethods, setDeliveryMethods] = useState<{ id: number; name: string }[]>([])
   const [manualTotal, setManualTotal]         = useState<string>('')
@@ -500,7 +570,7 @@ function Booking2Inner() {
           // Save to localStorage so booking-foy can read when editing
           localStorage.setItem('cf_foy_items', JSON.stringify(order.foy_item_quantities))
         }
-        if (order.source_type) setSourceType(order.source_type as 'โกดัง' | 'หน้าร้าน' | 'โรงกล่อง' | 'โรงบับเบิล')
+        if (order.source_type) setSourceType(order.source_type as 'โกดัง' | 'หน้าร้าน' | 'โรงกล่อง' | 'โรงบับเบิล' | 'โรงกระบอก')
         if (order.vehicle_type) setVehicleType(order.vehicle_type)
         if (order.withdrawal_type_id) setWithdrawalTypeId(order.withdrawal_type_id)
         if (order.priorities && Object.keys(order.priorities).length > 0) {
@@ -609,7 +679,7 @@ function Booking2Inner() {
     try {
       const st = localStorage.getItem('cf_source_type')
       const vt = localStorage.getItem('cf_vehicle_type')
-      if (st) setSourceType(st as 'โกดัง' | 'หน้าร้าน' | 'โรงกล่อง' | 'โรงบับเบิล')
+      if (st) setSourceType(st as 'โกดัง' | 'หน้าร้าน' | 'โรงกล่อง' | 'โรงบับเบิล' | 'โรงกระบอก')
       if (vt) setVehicleType(vt)
     } catch { /* ignore */ }
   }, [editOrderNo])
@@ -650,59 +720,33 @@ function Booking2Inner() {
     if (foyAmt > 0) hasOther = true
     const total = bt + otherTotal + foyAmt
 
-    // ตรวจบับเบิลล้วน + units
-    let hasBubble = false, hasNonBubble = false, bubbleUnits = 0
-    for (const p of products) {
-      const qty = pending[p.id] ?? 0
-      if (BUBBLE_GROUPS_SET.has(p.group_name)) {
-        if (qty > 0) { hasBubble = true; bubbleUnits += qty * getBubbleUnits(p.product_name) }
-      } else if (qty > 0) hasNonBubble = true
-    }
-    if (foyAmt > 0) hasNonBubble = true
+    // ── เงื่อนไข 3 โรงงาน ─────────────────────────────────────────────────────
+    const fc  = calcFactory(products, pending, foyAmt > 0, p => getProductPrice(p.price))
+    const fac = fc.factory
+    // ล้างตัวเลือกของโรงงานที่ไม่เข้าเงื่อนไข
+    const curWT  = withdrawalTypes.find(w => w.id === withdrawalTypeId)
+    const wtFac  = curWT ? factoryOfWT(curWT.name) : null
+    if (wtFac && wtFac !== fac) setWithdrawalTypeId(null)
+    const dlvFac = factoryOfDlv(vehicleType)
+    if (dlvFac && dlvFac !== fac) setVehicleType('')
+    if ((sourceType === 'โรงบับเบิล' || sourceType === 'โรงกล่อง' || sourceType === 'โรงกระบอก') && (!fac || FACTORY_META[fac].src !== sourceType)) setSourceType('')
 
-    // โรงBB / BBส่งตรง เลือกได้เฉพาะบับเบิลล้วนเต็มคัน (120 ลูกขึ้นไป) — ไม่ครบ = ล้างค่าที่เลือกไว้
-    const bbFullTruck = hasBubble && !hasNonBubble && bubbleUnits >= 120
-    if (!bbFullTruck) {
-      const curWT = withdrawalTypes.find(w => w.id === withdrawalTypeId)
-      if (curWT?.name.includes('BB')) setWithdrawalTypeId(null)
-      if (vehicleType.includes('BBส่งตรง')) setVehicleType('')
-      if (sourceType === 'โรงบับเบิล') setSourceType('')
-    }
-
-    if (bbFullTruck) {
-      // บับเบิลล้วนเต็มคัน (120+ units) → auto-force โรงBB + BBส่งตรง/รับเอง + โนแวต
-      const bbWT = withdrawalTypes.find(w => w.name.includes('BB'))
-      if (bbWT && withdrawalTypeId !== bbWT.id) setWithdrawalTypeId(bbWT.id)
-      if (sourceType !== 'โรงบับเบิล') setSourceType('โรงบับเบิล')
+    if (fac) {
+      // เข้าเงื่อนไข → บังคับเบิกของโรงนั้น + จัดส่ง "ส่งตรง" (เปลี่ยนเป็น รับเอง ได้)
+      const m  = FACTORY_META[fac]
+      const wt = withdrawalTypes.find(w => w.name.includes(m.wt))
+      if (wt && withdrawalTypeId !== wt.id) setWithdrawalTypeId(wt.id)
+      if (sourceType !== m.src) setSourceType(m.src)
       if (!vehicleType.includes('รับเอง')) {
-        const bbDelivery = deliveryMethods.find(d => d.name.includes('BBส่งตรง'))
-        if (bbDelivery && vehicleType !== bbDelivery.name) setVehicleType(bbDelivery.name)
-      }
-    } else if (hasBubble && !hasNonBubble && bubbleUnits > 0) {
-      // บับเบิลล้วนไม่ครบเต็มคัน (< 120 units) — reset ค่าที่ไม่อนุญาต (ข้ามถ้ารับเอง)
-      if (!vehicleType.includes('รับเอง')) {
-        const curWT = withdrawalTypes.find(w => w.id === withdrawalTypeId)
-        if (curWT?.name.includes('โรงกล่อง')) setWithdrawalTypeId(null)
-        if (vehicleType.includes('BBส่งตรง') || vehicleType.includes('กล่องส่งตรง')) setVehicleType('')
+        const d = deliveryMethods.find(x => x.name.includes(m.dlv))
+        if (d && vehicleType !== d.name) setVehicleType(d.name)
       }
     } else if (!vehicleType.includes('รับเอง')) {
-      // กล่อง / มิกซ์ (ข้ามถ้ารับเอง)
+      // มิกซ์ (ข้ามถ้ารับเอง)
       if (hasOther && total >= 25000) {
         setSourceType('โกดัง')
         setVehicleType('จองรถ60000')
-      } else if (!hasOther && bt >= 20000) {
-        // กล่องล้วน ยอดเกิน 20k → auto-force โรงกล่อง + โรงกล่องส่งตรง
-        const boxWT = withdrawalTypes.find(w => w.name.includes('โรงกล่อง'))
-        if (boxWT && withdrawalTypeId !== boxWT.id) setWithdrawalTypeId(boxWT.id)
-        if (sourceType !== 'โรงกล่อง') setSourceType('โรงกล่อง')
-        const boxDelivery = deliveryMethods.find(d => d.name.includes('กล่องส่งตรง'))
-        if (boxDelivery && vehicleType !== boxDelivery.name) setVehicleType(boxDelivery.name)
-      } else if (!hasOther && bt > 0 && bt < 20000) {
-        const curWT = withdrawalTypes.find(w => w.id === withdrawalTypeId)
-        if (curWT?.name.includes('BB')) setWithdrawalTypeId(null)
-        if (vehicleType.includes('BBส่งตรง') || vehicleType.includes('กล่องส่งตรง')) setVehicleType('')
       } else if (hasOther) {
-        if (sourceType === 'โรงกล่อง' || sourceType === 'โรงบับเบิล') setSourceType('')
         if (vehicleType === 'จองรถ60000' || vehicleType === 'รถโรงงาน') setVehicleType('')
       }
     }
@@ -1133,6 +1177,9 @@ function Booking2Inner() {
 
   const sections    = injectFoyRows(buildSections(products), foyPending, foyCategoryVis, foyModelVis, foyStockItems)
 
+  // เงื่อนไข 3 โรงงาน (ค่าเดียวกับใน effect)
+  const fcR = calcFactory(products, pending, Object.values(foyPending).some(d => d.amount > 0), p => getProductPrice(p.price))
+
   // เบิกของ โรงBB + จัดส่ง BBส่งตรง หรือ รับเอง
   const isBBDirectMode = (() => {
     if (!withdrawalTypeId) return false
@@ -1167,10 +1214,10 @@ function Booking2Inner() {
   }
   if (Object.values(foyPending).some(d => d.amount > 0)) _hasNonBB = true
   // โนแวต + แถบส้ม (บับเบิล 4 หมวด): บับเบิลล้วน + เต็มคัน 120 ลูกขึ้นไป + โรงBB (BBส่งตรง/รับเอง)
-  const canBubbleNoVat = _hasBB && !_hasNonBB && _totalBubbleUnits >= 120 && isBBDirectMode
+  const canBubbleNoVat = fcR.factory === 'bb' && isBBDirectMode
   // ขาดข้อใดข้อหนึ่ง → บับเบิลบังคับแวต (×1.07) และไม่มีแถบส้ม
   const bubbleForceVat: boolean = _hasBB && !canBubbleNoVat
-  const _isBubbleForcedMode = _hasBB && !_hasNonBB && _totalBubbleUnits >= 120
+  const _isBubbleForcedMode = fcR.factory === 'bb'
   const _isBubbleFullTruck  = _isBubbleForcedMode && isBBDirectMode && _totalBubbleUnits >= 120 && _totalBubbleUnits <= 128
   // แถมฟรี 8 units: 65g×4 → 130g×2 → 32.5g×8 (excl-VAT price)
   let _freeDiscountExclVat = 0
@@ -1303,8 +1350,8 @@ function Booking2Inner() {
   if (Object.values(foyPending).some(d => d.amount > 0)) hasNonBoxItems = true
   const hasMixItems        = hasNonBoxItems  // มีสินค้ามิกซ์ (ไม่ใช่กล่องล้วน)
   const isPickup           = vehicleType.includes('รับเอง')
-  const autoForceFactory   = !isPickup && !hasNonBoxItems && boxTotal >= 20000
-  const autoForceWarehouse = !isPickup && hasNonBoxItems && (grayTotal + orangeTotal + foyTotal) >= 25000
+  const autoForceFactory   = fcR.factory !== null   // เข้าเงื่อนไขโรงงานใดโรงงานหนึ่ง
+  const autoForceWarehouse = !fcR.factory && !isPickup && hasNonBoxItems && (grayTotal + orangeTotal + foyTotal) >= 25000
 
   // ── Bubble unit validation ─────────────────────────────────────────────────
   let totalBubbleUnits = 0, hasBubbleItems = false, hasNonBubbleInOrder = false, bubbleTotalAmt = 0
@@ -1326,32 +1373,20 @@ function Booking2Inner() {
   if (foyTotal > 0) hasNonBubbleInOrder = true
 
   const isBubbleOnly        = hasBubbleItems && !hasNonBubbleInOrder
-  const isBubbleForcedMode  = isBubbleOnly && totalBubbleUnits >= 120   // บับเบิลล้วนเต็มคัน 120+ units → lock โรงBB + BBส่งตรง/รับเอง
-  // บับเบิลล้วนเต็มคัน → รายการอื่นนอกจากบับเบิล 4 หมวด (รวมกระดาษฝอย) เป็นสีเทา ลงจำนวนไม่ได้
-  const lockNonBubble       = isBubbleForcedMode && !stockPrintMode
-  const isBubbleOnlyLow     = isBubbleOnly && !isBubbleForcedMode && bubbleTotalAmt > 0
-  const autoForceBubble     = isBubbleForcedMode
-  const isBoxOnlyLow        = !hasNonBoxItems && boxTotal > 0 && boxTotal < 20000
-  const isAutoForced        = autoForceFactory || autoForceWarehouse || autoForceBubble
+  const isBubbleForcedMode  = fcR.factory === 'bb'
+  // เข้าเงื่อนไขโรงงาน → รายการอื่นนอกจากหมวดของโรงนั้น (รวมกระดาษฝอย) เป็นสีเทา ลงจำนวนไม่ได้
+  const lockFactory: FactoryKind | null = fcR.factory && !stockPrintMode ? fcR.factory : null
+  const lockNonBubble       = lockFactory !== null
+  const isAutoForced        = autoForceFactory || autoForceWarehouse
+  void isBubbleOnly; void boxTotal
 
-  // กรองตัวเลือกตามเงื่อนไข
-  // โรงBB เลือกได้เฉพาะบับเบิลล้วนเต็มคัน (isBubbleForcedMode) — กรณีอื่นตัดออกทุกกรณี
-  const allowedWithdrawalTypes = (isPickup
-    ? withdrawalTypes
-    : isBubbleForcedMode
-      ? withdrawalTypes.filter(w => w.name.includes('BB'))
-      : isBubbleOnlyLow
-        ? withdrawalTypes.filter(w => !w.name.includes('โรงกล่อง'))
-        : isBoxOnlyLow
-          ? withdrawalTypes.filter(w => !w.name.includes('BB'))
-          : withdrawalTypes
-  ).filter(w => isBubbleForcedMode || !w.name.includes('BB'))
-  // BBส่งตรง เลือกได้เฉพาะบับเบิลล้วนเต็มคัน
-  const allowedDeliveryMethods = isBubbleForcedMode
-    ? deliveryMethods.filter(d => d.name.includes('BBส่งตรง') || d.name.includes('รับเอง'))
-    : ((!isPickup && (isBubbleOnlyLow || isBoxOnlyLow))
-      ? deliveryMethods.filter(d => !d.name.includes('BBส่งตรง') && !d.name.includes('กล่องส่งตรง'))
-      : deliveryMethods.filter(d => !d.name.includes('BBส่งตรง')))
+  // กรองตัวเลือก: ตัวเลือกโรงงาน + "ส่งตรง" ของโรงนั้น ขึ้นเฉพาะเมื่อเข้าเงื่อนไข
+  const allowedWithdrawalTypes = fcR.factory
+    ? withdrawalTypes.filter(w => w.name.includes(FACTORY_META[fcR.factory!].wt))
+    : withdrawalTypes.filter(w => !factoryOfWT(w.name))
+  const allowedDeliveryMethods = fcR.factory
+    ? deliveryMethods.filter(d => d.name.includes(FACTORY_META[fcR.factory!].dlv) || d.name.includes('รับเอง'))
+    : deliveryMethods.filter(d => !factoryOfDlv(d.name))
 
   let bubbleWarning: string | null = null
   let bubbleBlocking = false
@@ -1364,21 +1399,35 @@ function Booking2Inner() {
         bubbleWarning = `⛔ บับเบิลเกิน (ลด ${over} ลูก 32.5)`
       }
     } else {
-      // บับเบิลล้วน full truck (120–128 units, ส่วนลด 8 units เมื่อครบ + โรงBB + BBส่งตรง/รับเอง)
-      if (totalBubbleUnits < 120) {
-        const need = 120 - totalBubbleUnits
-        bubbleBlocking = true
-        bubbleWarning = `⛔ เทียบเท่า 32.5x100 ขาด ${need} ลูก`
-      } else if (!isBBDirectMode) {
-        // ครบ 120+ units แล้ว แต่ยังไม่ได้เลือก โรงBB + BBส่งตรง/รับเอง
-        bubbleBlocking = true
-        bubbleWarning = `⛔ บับเบิลล้วนเต็มคัน ต้องเลือก โรงBB + BBส่งตรง/รับเอง`
-      } else if (totalBubbleUnits > 128) {
+      // บับเบิลล้วน: ครบ 120 ยูนิต หรือ มีซองPPกันกระแทก + ยอด ≥12,000 · เพดาน 128 ยูนิต (ใส่รถไม่หมด)
+      const amtOk = fcR.hasPP && fcR.bbAmt >= 12000
+      if (totalBubbleUnits > 128) {
         const over = totalBubbleUnits - 128
         bubbleBlocking = true
         bubbleWarning = `⛔ เทียบเท่า 32.5x100 เกิน ${over} ลูก`
+      } else if (totalBubbleUnits < 120 && !amtOk) {
+        const need = 120 - totalBubbleUnits
+        bubbleBlocking = true
+        bubbleWarning = `⛔ เทียบเท่า 32.5x100 ขาด ${need} ลูก`
+          + (fcR.hasPP ? ` หรือสั่งเพิ่มอีก ${fmtBaht(Math.ceil((12000 - fcR.bbAmt) * 100) / 100)} บาท โรงBBส่งตรง` : '')
+      } else if (!isBBDirectMode) {
+        // เข้าเงื่อนไขแล้ว แต่ยังไม่ได้เลือก โรงBB + BBส่งตรง/รับเอง
+        bubbleBlocking = true
+        bubbleWarning = `⛔ บับเบิลล้วนเต็มคัน ต้องเลือก โรงBB + BBส่งตรง/รับเอง`
       }
     }
+  }
+
+  // คำแนะนำโรงกล่อง / โรงกระบอก (ไม่บล็อกการบันทึก)
+  let factoryHint: string | null = null
+  if (fcR.boxOnly && fcR.factory !== 'box' && fcR.boxAmt > 0) {
+    factoryHint = `สั่งเพิ่มอีก ${fmtBaht(Math.ceil((24000 - fcR.boxAmt) * 100) / 100)} บาท โรงกล่องส่งตรง`
+  } else if ((fcR.tubeOnly || fcR.tubeWithCaps) && fcR.factory !== 'tube') {
+    const parts = fcR.tubeShort.map(t => `${t.inch} ขาดอีก ${t.need.toLocaleString('th-TH')} กระบอก`)
+    if (fcR.tubeAmt <= 15000) parts.push(`สั่งเพิ่มอีก ${(Math.floor(15000 - fcR.tubeAmt) + 1).toLocaleString('th-TH')} บาท`)
+    factoryHint = parts.length
+      ? `${parts.join(' · ')} โรงกระบอกส่งตรง`
+      : 'กด -ฝา เพื่อเอาฝาปิดกระบอกออกก่อน จึงจะสั่งโรงกระบอกส่งตรงได้'
   }
 
   // ป้ายแถมฟรีเต็มคัน
@@ -1701,6 +1750,7 @@ function Booking2Inner() {
                 {vehicleType === '' && <span className="text-red-400 text-xs font-semibold">⚠ กรุณาเลือก รูปแบบการจัดส่ง</span>}
                 {cannotBook25k && <span className="text-red-400 text-sm font-semibold">⛔ ยอดไม่ถึง 25,000 — เลือกเต็มคันไม่ได้</span>}
                 {bubbleWarning && <span className="text-red-400 text-sm font-semibold">{bubbleWarning}</span>}
+                {factoryHint && <span className="text-red-400 text-sm font-semibold">{factoryHint}</span>}
                 {bubbleBonusLabel && <span className="text-green-300 text-sm font-semibold">{bubbleBonusLabel}</span>}
               </>
             )}
@@ -1725,6 +1775,7 @@ function Booking2Inner() {
                 {vehicleType === '' && <span className="text-red-400 text-xs font-semibold">⚠ กรุณาเลือก รูปแบบการจัดส่ง</span>}
                 {cannotBook25k && <span className="text-red-400 text-sm font-semibold">⛔ ยอดไม่ถึง 25,000 — เลือกเต็มคันไม่ได้</span>}
                 {bubbleWarning && <span className="text-red-400 text-sm font-semibold">{bubbleWarning}</span>}
+                {factoryHint && <span className="text-red-400 text-sm font-semibold">{factoryHint}</span>}
                 {bubbleBonusLabel && <span className="text-green-300 text-sm font-semibold">{bubbleBonusLabel}</span>}
                 <button
                   onClick={handleCancelOrder}
@@ -2017,10 +2068,11 @@ function Booking2Inner() {
                                       // map ชื่อ → sourceType เพื่อ vehicleType logic
                                       const name = withdrawalTypes.find(w => w.id === id)?.name ?? ''
                                       const src = name.includes('โรงกล่อง') ? 'โรงกล่อง'
+                                               : name.includes('โรงกระบอก') ? 'โรงกระบอก'
                                                : name.includes('BB') ? 'โรงบับเบิล'
                                                : name.includes('โกดัง') ? 'โกดัง' : 'หน้าร้าน'
                                       setSourceType(src)
-                                      if ((src === 'โรงกล่อง' || src === 'โรงบับเบิล') && vehicleType !== 'รับเอง' && vehicleType !== 'รถโรงงาน') setVehicleType('')
+                                      if ((src === 'โรงกล่อง' || src === 'โรงบับเบิล' || src === 'โรงกระบอก') && vehicleType !== 'รับเอง' && vehicleType !== 'รถโรงงาน') setVehicleType('')
                                     }}
                                     className={`w-full border-2 rounded font-bold text-[13px] h-8 px-0.5 focus:outline-none ${isAutoForced ? 'bg-blue-50 border-blue-400 text-blue-700 opacity-90' : withdrawalTypeId === null ? 'bg-white border-red-400 text-red-500' : 'bg-white border-gray-400 text-gray-500'}`}>
                                     <option value="" disabled>— เลือก —</option>
@@ -2057,7 +2109,7 @@ function Booking2Inner() {
                                 <div className="flex flex-col justify-center h-full gap-0.5">
                                   <div className="text-[14px] text-gray-500 font-semibold leading-none">จัดส่ง</div>
                                   <select value={vehicleType}
-                                    disabled={isAutoForced}
+                                    disabled={autoForceWarehouse}
                                     onChange={e => setVehicleType(e.target.value)}
                                     className={`w-full border-2 rounded font-bold text-[13px] h-8 px-0.5 focus:outline-none ${isAutoForced ? 'bg-blue-50 border-blue-400 text-blue-700 opacity-90' : (vehicleType === '' || cannotBook25k) ? 'bg-white border-red-400 text-red-500' : 'bg-white border-gray-400 text-gray-500'}`}>
                                     <option value="" disabled>— เลือก —</option>
@@ -2171,7 +2223,7 @@ function Booking2Inner() {
                           }
 
                           const { product: p } = cell
-                          const isLocked   = lockNonBubble && !BUBBLE_GROUPS_SET.has(p.group_name)
+                          const isLocked   = lockFactory !== null && !inFactoryGroup(p, lockFactory)
                           const price      = (BUBBLE_GROUPS_SET.has(p.group_name) && bubbleForceVat)
                             ? Math.round(getProductPrice(p.price) * 1.07 * 100) / 100
                             : getProductPrice(p.price)
