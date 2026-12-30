@@ -251,6 +251,7 @@ function POInner() {
   const [loading, setLoading]       = useState(true)
   const [saving, setSaving]         = useState(false)
   const [saveMsg, setSaveMsg]       = useState<string | null>(null)
+  const [poReceived, setPoReceived] = useState(false)   // PO รับของแล้ว → แก้จำนวนไม่ได้
   const [resetKey, setResetKey]     = useState(0)
   const [qtyPopup, setQtyPopup]     = useState<{ id: number; name: string; subgroupName: string; stockQty: number; accent: string } | null>(null)
   const [popupVal, setPopupVal]     = useState('')
@@ -336,8 +337,10 @@ function POInner() {
         notes?: string | null;
         delivery_point?: string | null;
         priorities?: Record<string, string>;
+        status?: string;
       } | null) => {
         if (!order) return
+        setPoReceived(order.status === 'received')
         const qty: Record<number, number> = {}
         for (const [k, v] of Object.entries(order.quantities)) qty[Number(k)] = v
         setPending(qty)
@@ -719,7 +722,10 @@ function POInner() {
             v_total:  vatColTotal  > 0 ? vatColTotal  : null,
           }),
         })
-        if (!res.ok) throw new Error()
+        if (!res.ok) {
+          const j = await res.json().catch(() => null) as { message?: string } | null
+          throw new Error(j?.message ?? '')
+        }
         setPending({})
         setFoyPending({})
         setFoyItemPending({})
@@ -761,8 +767,8 @@ function POInner() {
         setSaveMsg(`บันทึกสำเร็จ ${totalItems} รายการ`)
         clearAllPriorities()
       }
-    } catch {
-      setSaveMsg('เกิดข้อผิดพลาด กรุณาลองใหม่')
+    } catch (e) {
+      setSaveMsg((e instanceof Error && e.message) || 'เกิดข้อผิดพลาด กรุณาลองใหม่')
     } finally {
       setSaving(false)
       setTimeout(() => setSaveMsg(null), 3000)
@@ -1329,11 +1335,12 @@ function POInner() {
                 )}
                 <button
                   onClick={handleSave}
-                  disabled={saving || bubbleBlocking}
+                  disabled={saving || bubbleBlocking || poReceived}
                   className="px-4 py-1.5 text-sm rounded bg-[#d4edda] hover:bg-[#c3e6cb] text-[#2e7d32] font-semibold transition-colors disabled:opacity-50"
                 >
                   {saving ? 'กำลังบันทึก...' : '💾 อัพเดทใบPO'}
                 </button>
+                {poReceived && <span className="text-red-400 text-sm font-semibold">รับของแล้ว แก้จำนวนไม่ได้ — กด "↩ รีเซ็ตรับของ" ก่อน</span>}
                 {bubbleWarning && <span className="text-red-400 text-sm font-semibold">{bubbleWarning}</span>}
                 {bubbleBonusLabel && <span className="text-green-300 text-sm font-semibold">{bubbleBonusLabel}</span>}
                 {pendingCount === 0 && !hasFoyPending && (

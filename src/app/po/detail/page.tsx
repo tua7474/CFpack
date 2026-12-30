@@ -193,7 +193,7 @@ function PODetailInner() {
         if (qty > 0 && p.price) total += qty * parseFloat(p.price)
       }
 
-      await fetch('/api/po', {
+      const res = await fetch('/api/po', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -205,6 +205,11 @@ function PODetailInner() {
           total_amount: total,
         }),
       })
+      if (!res.ok) {
+        const j = await res.json().catch(() => null) as { message?: string } | null
+        alert(j?.message ?? 'บันทึกไม่สำเร็จ')
+        return
+      }
       await loadData()
       alert('บันทึกสำเร็จ')
     } catch {
@@ -439,9 +444,12 @@ function PODetailInner() {
             className="px-5 py-2 text-sm rounded border border-gray-300 text-gray-600 hover:bg-gray-50 transition-colors">
             ยกเลิก
           </Link>
+          {!isPending && (
+            <span className="self-center text-xs text-red-600 font-semibold">รับของแล้ว แก้จำนวนไม่ได้ — กด "↩ รีเซ็ตรับของ" ในหน้าใบPO ก่อน</span>
+          )}
           <button
             onClick={handleSave}
-            disabled={saving}
+            disabled={saving || !isPending}
             className="px-5 py-2 text-sm rounded bg-green-600 hover:bg-green-700 disabled:bg-gray-300 text-white font-medium transition-colors">
             {saving ? 'กำลังบันทึก...' : '💾 บันทึกการแก้ไข'}
           </button>

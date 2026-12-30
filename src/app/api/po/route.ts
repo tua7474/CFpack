@@ -1,5 +1,14 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import pool from '@/lib/db'
+import { guard } from '@/lib/auth'
+
+function poQtyKey(o: unknown): string {
+  const obj = (o && typeof o === 'object') ? o as Record<string, unknown> : {}
+  return JSON.stringify(Object.entries(obj)
+    .map(([k, v]) => [k, (v && typeof v === 'object') ? Number((v as { qty?: number }).qty ?? 0) : Number(v ?? 0)] as const)
+    .filter(([, n]) => n > 0)
+    .sort(([a], [b]) => a.localeCompare(b)))
+}
 
 const LINE_TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN
 const BASE_URL   = process.env.RAILWAY_PUBLIC_DOMAIN
@@ -186,7 +195,7 @@ export async function POST(request: Request) {
   return NextResponse.json(created, { status: 201 })
 }
 
-export async function PATCH(request: Request) {
+export async function PATCH(request: NextRequest) {
   await ensureTable()
   const body = await request.json()
   const { id, po_no, order_no, status, supplier, notes, total_amount, quantities, foy_quantities, foy_item_quantities, nv_total, v_total, factory_total, ordered_at, delivery_due, delivery_point } = body
@@ -195,6 +204,68 @@ export async function PATCH(request: Request) {
   const lookupValue = id ?? po_no ?? order_no
   const lookupColumn = id ? 'id' : 'po_no'
   if (!lookupValue) return NextResponse.json({ error: 'id or po_no required' }, { status: 400 })
+
+  const { rows: oldRows } = await pool.query(`SELECT * FROM po_orders WHERE ${lookupColumn} = $1`, [lookupValue])
+  const oldPo = oldRows[0]
+
+  // ── รีเซ็ตรับของ: หักสต็อกที่เคยเพิ่มคืน แล้วกลับเป็น "รอรับสินค้า" (แอดมิน/ผู้จัดการ) ──
+  if (body.action === 'unreceive') {
+    const denied = await guard(request, 'staff'); if (denied) return denied
+    if (!oldPo) return NextResponse.json({ error: 'not_found' }, { status: 404 })
+    if (oldPo.status !== 'received') return NextResponse.json({ error: 'not_received', message: 'ใบ PO นี้ยังไม่ได้รับของ' }, { status: 409 })
+    const qty: Record<string, number> = oldPo.quantities ?? {}
+    const foyQty: Record<string, number> = oldPo.foy_quantities ?? {}
+    const dp: string | null = oldPo.delivery_point ?? null
+    const isWarehouse = !dp || dp === 'โกดัง'
+    let warning: string | null = null
+    if (isWarehouse) {
+      for (const [idStr, q] of Object.entries(qty)) {
+        if (!q || (q as number) <= 0) continue
+        await pool.query(`UPDATE products_catalog SET quantity = COALESCE(quantity, 0) - $1 WHERE id = $2`, [q, Number(idStr)])
+        await pool.query(`INSERT INTO catalog_stock_log (product_id, action, qty) VALUES ($1, 'po_unreceive', $2)`, [Number(idStr), q])
+      }
+    } else {
+      const { rows: br } = await pool.query(`SELECT id FROM branches WHERE name = $1 LIMIT 1`, [dp])
+      if (!br.length) {
+        warning = `ไม่พบสาขา "${dp}" ในระบบ — กรุณาตรวจสอบและหักสต็อคสาขาด้วยตัวเอง`
+      } else {
+        const branchId = br[0].id
+        for (const [idStr, q] of Object.entries(qty)) {
+          if (!q || (q as number) <= 0) continue
+          await pool.query(
+            `INSERT INTO branch_stock (branch_id, product_id, quantity) VALUES ($1, $2, $3)
+             ON CONFLICT (branch_id, product_id) DO UPDATE SET quantity = branch_stock.quantity + EXCLUDED.quantity, updated_at = NOW()`,
+            [branchId, Number(idStr), -(q as number)])
+        }
+        for (const [idStr, q] of Object.entries(foyQty)) {
+          if (!q || (q as number) <= 0) continue
+          await pool.query(
+            `INSERT INTO branch_foy_stock (branch_id, paper_stock_id, quantity) VALUES ($1, $2, $3)
+             ON CONFLICT (branch_id, paper_stock_id) DO UPDATE SET quantity = branch_foy_stock.quantity + EXCLUDED.quantity, updated_at = NOW()`,
+            [branchId, Number(idStr), -(q as number)])
+        }
+      }
+    }
+    const { rows: upd } = await pool.query(
+      `UPDATE po_orders SET status = 'pending', received_at = NULL WHERE id = $1 RETURNING *`, [oldPo.id])
+    pushToWarehouse([poNotifyBubble({
+      icon: '↩️', title: 'รีเซ็ตรับของ — หักสต็อคคืนแล้ว',
+      poNo: oldPo.po_no, supplier: oldPo.supplier,
+      detail: warning ?? (isWarehouse ? 'หักสต็อคโกดังคืนแล้ว แก้จำนวนแล้วกดรับของใหม่' : `หักสต็อคสาขา "${dp}" คืนแล้ว แก้จำนวนแล้วกดรับของใหม่`),
+      detailColor: warning ? '#b71c1c' : '#2e7d32',
+    })]).catch(() => {})
+    return NextResponse.json(warning ? { ...upd[0], warning } : upd[0])
+  }
+
+  // ── ห้ามแก้จำนวนหลังรับของ (ต้องรีเซ็ตรับของก่อน) ──
+  const qtyEdit = quantities !== undefined || foy_quantities !== undefined || foy_item_quantities !== undefined
+  const qtyChanged = !!oldPo && (
+    (quantities !== undefined && poQtyKey(quantities) !== poQtyKey(oldPo.quantities)) ||
+    (foy_quantities !== undefined && poQtyKey(foy_quantities) !== poQtyKey(oldPo.foy_quantities)) ||
+    (foy_item_quantities !== undefined && poQtyKey(foy_item_quantities) !== poQtyKey(oldPo.foy_item_quantities)))
+  if (qtyEdit && qtyChanged && oldPo?.status === 'received' && status !== 'received') {
+    return NextResponse.json({ error: 'po_received', message: 'ใบ PO นี้รับของแล้ว ต้องกด "รีเซ็ตรับของ" ก่อนจึงจะแก้จำนวนได้' }, { status: 409 })
+  }
 
   const sets: string[] = []
   const vals: unknown[] = []
@@ -229,8 +300,18 @@ export async function PATCH(request: Request) {
     vals
   )
 
+  // ผูกใบจอง: จำนวนในใบจองแก้ตาม PO + ขึ้นป้าย "รอแอดมินกดบันทึกเพื่อคำนวณยอดใหม่"
+  if (qtyChanged && rows[0] && rows[0].status !== 'received') {
+    await pool.query(`ALTER TABLE booking_orders ADD COLUMN IF NOT EXISTS po_qty_changed BOOLEAN NOT NULL DEFAULT false`).catch(() => {})
+    await pool.query(
+      `UPDATE booking_orders SET quantities = $1, foy_quantities = $2, foy_item_quantities = $3, po_qty_changed = true, updated_at = NOW()
+        WHERE linked_po_no = $4 AND status != 'cancelled'`,
+      [JSON.stringify(rows[0].quantities ?? {}), JSON.stringify(rows[0].foy_quantities ?? {}), JSON.stringify(rows[0].foy_item_quantities ?? {}), rows[0].po_no])
+  }
+
   // If marking received, add stock — branch stock OR main catalog depending on delivery_point
-  if (status === 'received' && rows[0]) {
+  // (กันกดรับซ้ำ: ถ้ารับของไปแล้ว ไม่เพิ่มสต็อคอีก)
+  if (status === 'received' && rows[0] && oldPo?.status !== 'received') {
     const qty: Record<string, number> = quantities ?? rows[0].quantities ?? {}
     const foyQty: Record<string, number> = rows[0].foy_quantities ?? {}
     const dp: string | null = rows[0].delivery_point ?? null

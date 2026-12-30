@@ -1,5 +1,25 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import pool from '@/lib/db'
+import { getStaffRole } from '@/lib/auth'
+
+// เทียบจำนวนสินค้า 2 ชุด (ไม่สนลำดับ / รายการที่เป็น 0)
+function qtyKey(o: unknown): string {
+  const obj = (o && typeof o === 'object') ? o as Record<string, unknown> : {}
+  return JSON.stringify(Object.entries(obj)
+    .map(([k, v]) => [k, (v && typeof v === 'object') ? Number((v as { qty?: number }).qty ?? 0) : Number(v ?? 0)] as const)
+    .filter(([, n]) => n > 0)
+    .sort(([a], [b]) => a.localeCompare(b)))
+}
+
+// ยอด PO = จำนวน × ราคาฐาน (เหมือนหน้ารายละเอียด PO)
+async function poTotalFromQty(q: Record<string, number>): Promise<number> {
+  const ids = Object.keys(q).map(Number).filter(n => n > 0)
+  if (!ids.length) return 0
+  const { rows } = await pool.query(`SELECT id, price FROM products_catalog WHERE id = ANY($1)`, [ids])
+  let total = 0
+  for (const r of rows) total += (Number(q[String(r.id)]) || 0) * (parseFloat(r.price ?? '0') || 0)
+  return Math.round(total * 100) / 100
+}
 
 // ── LINE push notification ────────────────────────────────────────────────────
 
@@ -476,6 +496,7 @@ export async function GET(request: Request) {
   await pool.query(`ALTER TABLE booking_orders ADD COLUMN IF NOT EXISTS billing_start_date    DATE`).catch(() => {})
   await pool.query(`ALTER TABLE booking_orders ADD COLUMN IF NOT EXISTS expected_delivery_date DATE`).catch(() => {})
   await pool.query(`ALTER TABLE booking_orders ADD COLUMN IF NOT EXISTS linked_po_no VARCHAR(20)`).catch(() => {})
+  await pool.query(`ALTER TABLE booking_orders ADD COLUMN IF NOT EXISTS po_qty_changed BOOLEAN NOT NULL DEFAULT false`).catch(() => {})
   await pool.query(`
     CREATE TABLE IF NOT EXISTS booking_order_hold_log (
       id               SERIAL PRIMARY KEY,
@@ -605,7 +626,7 @@ async function adjustStockDelta(
 
 // ── PATCH — update order (status / payment / quantities) ─────────────────────
 
-export async function PATCH(request: Request) {
+export async function PATCH(request: NextRequest) {
   const body = await request.json()
   const { order_no, status, payment_status, payment_date, payment_bank, pickup_status, total_amount, quantities, source_type, vehicle_type, branch_name, foy_quantities, foy_item_quantities, withdrawal_type_id, priorities, nv_total, v_total, coupon_amount, coupon_col, linked_po_no } = body
   const { action: holdAction, reason: holdReason, acted_by: holdActedBy, expected_delivery_date } = body
@@ -651,6 +672,44 @@ export async function PATCH(request: Request) {
     return NextResponse.json(rows[0])
   }
 
+  // ── สิทธิ์แก้ไขรายการ ─────────────────────────────────────────────────────
+  // ชำระแล้ว / ขึ้นของแล้ว / ผูก PO → แอดมินเท่านั้น · ยกเลิกแล้ว → ห้ามทุกคน
+  // ผูก PO: แก้จำนวน → PO แก้ตาม (ถ้า PO รับของแล้ว ต้องรีเซ็ตรับของก่อน)
+  const isItemEdit = quantities !== undefined || foy_quantities !== undefined || foy_item_quantities !== undefined || total_amount !== undefined
+  let syncPoNo: string | null = null
+  if (isItemEdit && order_no) {
+    await pool.query(`ALTER TABLE booking_orders ADD COLUMN IF NOT EXISTS po_qty_changed BOOLEAN NOT NULL DEFAULT false`).catch(() => {})
+    const { rows: curRows } = await pool.query(
+      `SELECT status, payment_status, pickup_status, linked_po_no, quantities, foy_quantities, foy_item_quantities
+         FROM booking_orders WHERE order_no = $1`, [order_no])
+    const cur = curRows[0]
+    if (cur) {
+      if (cur.status === 'cancelled') {
+        return NextResponse.json({ error: 'locked', message: 'ใบจองนี้ยกเลิกแล้ว แก้ไขไม่ได้' }, { status: 409 })
+      }
+      const lockReason = cur.payment_status === 'paid' ? 'ใบจองนี้ชำระแล้ว'
+        : cur.pickup_status === 'picked_up' ? 'ใบจองนี้ขึ้นของแล้ว'
+        : cur.linked_po_no ? `ใบจองนี้ผูกกับใบ PO ${cur.linked_po_no} แล้ว` : null
+      if (lockReason && (await getStaffRole(request)) !== 'admin') {
+        return NextResponse.json({ error: 'locked', message: `${lockReason} แก้ไขได้เฉพาะแอดมิน` }, { status: 403 })
+      }
+      if (cur.linked_po_no) {
+        const qtyChanged =
+          (quantities !== undefined && qtyKey(quantities) !== qtyKey(cur.quantities)) ||
+          (foy_quantities !== undefined && qtyKey(foy_quantities) !== qtyKey(cur.foy_quantities)) ||
+          (foy_item_quantities !== undefined && qtyKey(foy_item_quantities) !== qtyKey(cur.foy_item_quantities))
+        if (qtyChanged) {
+          const { rows: po } = await pool.query(`SELECT status FROM po_orders WHERE po_no = $1`, [cur.linked_po_no]).catch(() => ({ rows: [] as { status: string }[] }))
+          if (po[0]?.status === 'received') {
+            return NextResponse.json({ error: 'po_received',
+              message: `ใบ PO ${cur.linked_po_no} รับของแล้ว ต้องกด "รีเซ็ตรับของ" ในหน้าใบPO ก่อนจึงจะแก้จำนวนได้` }, { status: 409 })
+          }
+          if (po[0]) syncPoNo = cur.linked_po_no
+        }
+      }
+    }
+  }
+
   // Load old quantities + source_type for stock adjustment logic
   let oldQuantities: Record<string, number> = {}
   let oldSourceType: string | null = null
@@ -687,6 +746,8 @@ export async function PATCH(request: Request) {
   if (coupon_amount       !== undefined) { sets.push(`coupon_amount = $${i++}`);        vals.push(coupon_amount) }
   if (coupon_col          !== undefined) { sets.push(`coupon_col = $${i++}`);           vals.push(coupon_col) }
   if (linked_po_no        !== undefined) { sets.push(`linked_po_no = $${i++}`);         vals.push(linked_po_no) }
+  // บันทึกจากหน้าใบจอง = คำนวณยอดใหม่แล้ว → ลบป้าย "จำนวนเปลี่ยนตาม PO"
+  if (isItemEdit && quantities !== undefined && total_amount !== undefined) sets.push(`po_qty_changed = false`)
 
   vals.push(order_no)
   const { rows } = await pool.query(
@@ -708,6 +769,18 @@ export async function PATCH(request: Request) {
       await adjustStockDelta({}, quantities)
     }
     // ทั้งสอง ≠ โกดัง: ไม่ตัดสต็อค
+  }
+
+  // ผูก PO: จำนวนใน PO แก้ตาม · ยอด PO = จำนวน × ราคาฐาน
+  if (syncPoNo && rows[0]) {
+    const q    = (rows[0].quantities ?? {}) as Record<string, number>
+    const fq   = rows[0].foy_quantities ?? {}
+    const fiq  = rows[0].foy_item_quantities ?? {}
+    const poTotal = await poTotalFromQty(q)
+    await pool.query(
+      `UPDATE po_orders SET quantities = $1, foy_quantities = $2, foy_item_quantities = $3, total_amount = $4
+        WHERE po_no = $5 AND status = 'pending'`,
+      [JSON.stringify(q), JSON.stringify(fq), JSON.stringify(fiq), poTotal, syncPoNo])
   }
 
   // แจ้ง LINE

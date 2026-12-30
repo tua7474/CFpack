@@ -89,6 +89,25 @@ export default function RestockPage() {
     await fetchOrders()
   }
 
+  // รีเซ็ตรับของ: หักสต็อคที่เคยเพิ่มคืน → กลับเป็น "รอรับสินค้า" เพื่อแก้จำนวนตามที่โรงงานส่งจริง
+  async function handleUnreceive(id: number, poNo: string) {
+    if (!confirm(`รีเซ็ตรับของ ใบPO ${poNo}?\n\nสต็อคที่เพิ่มไปตอนรับของจะถูกหักคืน\nแล้วใบPO กลับเป็น "รอรับสินค้า" เพื่อแก้จำนวนให้ถูกต้อง`)) return
+    setBusy(prev => ({ ...prev, [id]: true }))
+    try {
+      const res = await fetch('/api/po', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, action: 'unreceive' }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) { alert(data?.message ?? 'รีเซ็ตไม่สำเร็จ (ต้องเป็นแอดมินหรือผู้จัดการ)'); return }
+      await fetchOrders()
+      if (data?.warning) alert(`⚠️ ${data.warning}`)
+    } finally {
+      setBusy(prev => ({ ...prev, [id]: false }))
+    }
+  }
+
   async function handleReceive(id: number) {
     if (!confirm('ยืนยันว่ารับสินค้าแล้ว? สต็อคจะถูกอัพเดทอัตโนมัติ')) return
     setBusy(prev => ({ ...prev, [id]: true }))
@@ -428,6 +447,15 @@ export default function RestockPage() {
                               disabled={busy[order.id]}
                               className="bg-green-600 hover:bg-green-700 disabled:bg-gray-300 text-white text-xs font-medium px-2 py-1 rounded shadow transition-colors whitespace-nowrap">
                               {busy[order.id] ? '...' : '📥 สต็อค'}
+                            </button>
+                          )}
+                          {!isPending && (
+                            <button
+                              onClick={() => handleUnreceive(order.id, order.po_no)}
+                              disabled={busy[order.id]}
+                              title="หักสต็อคคืน แล้วกลับเป็นรอรับสินค้า เพื่อแก้จำนวน"
+                              className="bg-white hover:bg-orange-50 disabled:opacity-40 text-orange-700 border border-orange-300 text-xs font-medium px-2 py-1 rounded transition-colors whitespace-nowrap">
+                              {busy[order.id] ? '...' : '↩ รีเซ็ตรับของ'}
                             </button>
                           )}
                           <button

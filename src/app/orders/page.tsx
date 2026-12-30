@@ -55,6 +55,7 @@ interface BookingOrder {
   billing_start_date: string | null
   expected_delivery_date: string | null
   linked_po_no: string | null
+  po_qty_changed?: boolean
 }
 
 // Display row = 1 order may split into NV + V rows
@@ -1195,14 +1196,20 @@ export default function OrdersPage() {
                                 {withdrawalTypes.find(w => w.id === order.withdrawal_type_id)?.name ?? order.source_type ?? '—'}
                               </span>
                             </div>
+                            {order.po_qty_changed && !cancelled && (
+                              <div className="text-[11px] font-semibold text-red-600 leading-tight">
+                                ⚠ จำนวนเปลี่ยนตาม PO — รอแอดมินกดบันทึกเพื่อคำนวณยอดใหม่
+                              </div>
+                            )}
                             <div className="flex flex-nowrap gap-1 items-center">
                               {cancelled ? (
                                 <span className="inline-block px-2 py-1 text-xs rounded border border-gray-300 bg-gray-100 text-gray-400 cursor-not-allowed select-none whitespace-nowrap">
                                   ✕ ยกเลิกแล้ว
                                 </span>
-                              ) : pickedUp || hasPO ? (
+                              ) : (pickedUp || hasPO || paid) && !isAdmin ? (
+                                // ชำระแล้ว / ขึ้นของแล้ว / ผูก PO → แอดมินเท่านั้นที่แก้ได้
                                 <span className="inline-block px-2 py-1 text-xs rounded border border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed select-none whitespace-nowrap">
-                                  ✎ แก้ไขไม่ได้
+                                  ✎ {paid && !pickedUp && !hasPO ? 'ชำระแล้ว ' : ''}แก้ไขไม่ได้
                                 </span>
                               ) : (
                                 <button

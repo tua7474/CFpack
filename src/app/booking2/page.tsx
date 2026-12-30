@@ -417,6 +417,8 @@ function Booking2Inner() {
   const [codeLoading, setCodeLoading] = useState(false)
   const [editLoading, setEditLoading] = useState(!!editOrderNo)
   const [editError, setEditError]     = useState<string | null>(null)
+  // ใบจองที่ล็อก (ชำระแล้ว / ขึ้นของแล้ว / ผูก PO) → แก้ได้เฉพาะแอดมิน
+  const [editLockReason, setEditLockReason] = useState<string | null>(null)
 
   // Load draft / branch session on mount
   // URL params (from LINE group auto-detect) take priority over localStorage
@@ -510,8 +512,17 @@ function Booking2Inner() {
         priorities?: Record<string, string>;
         coupon_amount?: number;
         coupon_col?: string | null;
+        status?: string;
+        payment_status?: string;
+        pickup_status?: string;
+        linked_po_no?: string | null;
       } | null) => {
         if (!order) { setEditError('ไม่พบใบจอง'); return }
+        if (order.status === 'cancelled') { setEditError('ใบจองนี้ยกเลิกแล้ว แก้ไขไม่ได้'); return }
+        setEditLockReason(
+          order.payment_status === 'paid' ? 'ใบจองนี้ชำระแล้ว'
+          : order.pickup_status === 'picked_up' ? 'ใบจองนี้ขึ้นของแล้ว'
+          : order.linked_po_no ? `ใบจองนี้ผูกกับใบ PO ${order.linked_po_no} แล้ว` : null)
         const quantities = order.quantities ?? {}
         const qty: Record<number, number> = {}
         for (const [k, v] of Object.entries(quantities)) {
@@ -1003,7 +1014,10 @@ function Booking2Inner() {
             coupon_col: appliedCouponCol ?? null,
           }),
         })
-        if (!res.ok) throw new Error()
+        if (!res.ok) {
+          const j = await res.json().catch(() => null) as { message?: string } | null
+          throw new Error(j?.message ?? '')
+        }
         setPending({})
         setFoyPending({})
         setFoyItemPending({})
@@ -1048,8 +1062,8 @@ function Booking2Inner() {
         clearAllPriorities()
         setShowPrintPopup(true)
       }
-    } catch {
-      setSaveMsg('เกิดข้อผิดพลาด กรุณาลองใหม่')
+    } catch (e) {
+      setSaveMsg((e instanceof Error && e.message) || 'เกิดข้อผิดพลาด กรุณาลองใหม่')
     } finally {
       setSaving(false)
       setTimeout(() => setSaveMsg(null), 3000)
@@ -1820,6 +1834,11 @@ function Booking2Inner() {
           ) : editError ? (
             <div className="flex flex-col items-center justify-center h-40 gap-3 w-screen">
               <div className="text-red-500 text-sm">{editError}</div>
+              <button onClick={() => window.history.back()} className="text-xs text-gray-500 underline">ย้อนกลับ</button>
+            </div>
+          ) : editOrderNo && editLockReason && !isAdmin ? (
+            <div className="flex flex-col items-center justify-center h-40 gap-3 w-screen">
+              <div className="text-red-500 text-sm">🔒 {editLockReason} แก้ไขได้เฉพาะแอดมิน</div>
               <button onClick={() => window.history.back()} className="text-xs text-gray-500 underline">ย้อนกลับ</button>
             </div>
           ) : branchReady === false && !editOrderNo ? (
