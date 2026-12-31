@@ -3,6 +3,7 @@ import * as crypto from 'crypto'
 import pool from '@/lib/db'
 import { buildDriverCardFlex, fetchTripFull, notifyBranchArrived } from '@/lib/driver-card'
 import { haversineKm, bestInsertionRoute, calcRouteKm, type Coord, type Depot } from '@/lib/route-optimizer'
+import { getQueueView, takeQueueNotes, onStopDelivered, onStopFailed, FULL_MIN, POOL_MIN, type QueueType } from '@/lib/truck-queue'
 
 const TOKEN  = process.env.LINE_CHANNEL_ACCESS_TOKEN!
 const SECRET = process.env.LINE_CHANNEL_SECRET!
@@ -672,13 +673,15 @@ function getWeekStartDate(weeksAgo: number): string {
 
 // ดึงทุกออเดอร์ของสาขา (ไม่จำกัดจำนวน ไม่กรองวันที่ ยกเว้น cancelled) — ตรงกับ finance page
 async function getAllBranchOrders(branchId: number) {
+  // บิลพัก (รวมคิวรถที่ยังไม่ส่ง) ไม่นับ · จัดสัปดาห์ตามวันเริ่มคิดเงิน (วันส่ง) ถ้ามี
   const { rows } = await pool.query(`
     SELECT order_no, total_amount::float AS total_amount,
            nv_total::float AS nv_total, v_total::float AS v_total,
-           status, payment_status, created_at
+           status, payment_status, created_at,
+           to_char(COALESCE(billing_start_date, (created_at AT TIME ZONE 'Asia/Bangkok')::date), 'YYYY-MM-DD') AS bill_date
     FROM booking_orders
-    WHERE branch_id = $1 AND status != 'cancelled'
-    ORDER BY created_at ASC
+    WHERE branch_id = $1 AND status != 'cancelled' AND COALESCE(is_on_hold, false) = false
+    ORDER BY COALESCE(billing_start_date, (created_at AT TIME ZONE 'Asia/Bangkok')::date) ASC, created_at ASC
   `, [branchId])
   return rows
 }
@@ -695,7 +698,7 @@ async function getOldPendingOrders(branchId: number, beforeDate: string): Promis
     FROM booking_orders
     WHERE branch_id = $1 AND status != 'cancelled' AND payment_status != 'paid'
       AND COALESCE(is_on_hold, false) = false
-      AND (created_at AT TIME ZONE 'Asia/Bangkok')::date < $2::date
+      AND COALESCE(billing_start_date, (created_at AT TIME ZONE 'Asia/Bangkok')::date) < $2::date
     ORDER BY created_at ASC
   `, [branchId, beforeDate])
   return (rows as OldPendingRow[]).filter(r => r.remaining > 0)
@@ -719,8 +722,8 @@ async function getCurrentWeekOrders(branchId: number) {
     SELECT order_no, total_amount::float AS total_amount, status, payment_status, created_at
     FROM booking_orders
     WHERE branch_id = $1
-      AND status != 'cancelled'
-      AND created_at AT TIME ZONE 'Asia/Bangkok' >= ${SUN_WEEK_START_SQL}
+      AND status != 'cancelled' AND COALESCE(is_on_hold, false) = false
+      AND COALESCE(billing_start_date::timestamp, created_at AT TIME ZONE 'Asia/Bangkok') >= ${SUN_WEEK_START_SQL}
     ORDER BY created_at ASC
   `, [branchId])
   return rows
@@ -731,9 +734,9 @@ async function getLastWeekOrders(branchId: number) {
     SELECT order_no, total_amount::float AS total_amount, status, payment_status, created_at
     FROM booking_orders
     WHERE branch_id = $1
-      AND status != 'cancelled'
-      AND created_at AT TIME ZONE 'Asia/Bangkok' >= ${SUN_WEEK_START_SQL} - INTERVAL '7 days'
-      AND created_at AT TIME ZONE 'Asia/Bangkok' <  ${SUN_WEEK_START_SQL}
+      AND status != 'cancelled' AND COALESCE(is_on_hold, false) = false
+      AND COALESCE(billing_start_date::timestamp, created_at AT TIME ZONE 'Asia/Bangkok') >= ${SUN_WEEK_START_SQL} - INTERVAL '7 days'
+      AND COALESCE(billing_start_date::timestamp, created_at AT TIME ZONE 'Asia/Bangkok') <  ${SUN_WEEK_START_SQL}
     ORDER BY created_at ASC
   `, [branchId])
   return rows
@@ -1652,6 +1655,15 @@ async function handlePostback(data: string, userId: string, replyToken: string, 
     ])
   }
 
+  // QTYPE:full|pool:{branchId} — การ์ดตารางคิวรถ
+  if (data.startsWith('QTYPE:')) {
+    const [, typ, bid] = data.split(':')
+    const branchId = parseInt(bid)
+    const { rows: br } = await pool.query('SELECT id, name FROM branches WHERE id=$1', [branchId])
+    if (!br[0]) return reply(replyToken, [{ type: 'text', text: '❌ ไม่พบสาขา' }])
+    return reply(replyToken, [await buildQueueSlotCard(br[0], typ === 'full' ? 'full' : 'pool')])
+  }
+
   // QR_OLD:{branchId} — QR ชำระยอดค้างเก่า (เกิน 2 สัปดาห์) · ไม่หักค่าของ · ใช้ยอดที่เหลือหลังจ่ายบางส่วน
   if (data.startsWith('QR_OLD:')) {
     const branchId = parseInt(data.split(':')[1])
@@ -2164,11 +2176,13 @@ async function handlePostback(data: string, userId: string, replyToken: string, 
       return reply(replyToken, [{ type: 'text', text: '❌ ข้อมูลไม่ถูกต้อง' }])
 
     await ensureTable()
-    await pool.query(`
+    const { rowCount: delCount } = await pool.query(`
       UPDATE delivery_trip_stops
       SET status='delivered', arrived_at=NOW()
       WHERE id=$1 AND status='pending'
     `, [stopId])
+    // คิวรถ: ส่งแล้ว → ปลดพักบิล เริ่มคิดเงินวันส่ง
+    if (delCount) await onStopDelivered(stopId).catch(e => console.error('[queue delivered]', e))
 
     // แจ้งสาขา + อัปเดตการ์ด
     const { rows: [info] } = await pool.query(`
@@ -2197,11 +2211,13 @@ async function handlePostback(data: string, userId: string, replyToken: string, 
       return reply(replyToken, [{ type: 'text', text: '❌ ข้อมูลไม่ถูกต้อง' }])
 
     await ensureTable()
-    await pool.query(`
+    const { rowCount: skipCount } = await pool.query(`
       UPDATE delivery_trip_stops
       SET status='skipped', skip_reason_code=$1
       WHERE id=$2 AND status='pending'
     `, [reason, stopId])
+    // คิวรถ: ส่งไม่สำเร็จ → พักบิลต่อ หารอบถัดไปให้อัตโนมัติ
+    if (skipCount) await onStopFailed(stopId).catch(e => console.error('[queue failed]', e))
     // เพิ่ม rescheduled_stop_count ของ trip
     await pool.query(`
       UPDATE delivery_trips
@@ -2301,6 +2317,117 @@ async function handlePostback(data: string, userId: string, replyToken: string, 
     if (skippedCount) lines.push(`ข้าม ${skippedCount} รอบ (มีอยู่แล้ว)`)
     lines.push('\nดูรายละเอียดได้ที่หน้าจัดส่ง → 🚛 รอบวิ่ง')
     return reply(replyToken, [{ type: 'text', text: lines.join('\n') }])
+  }
+}
+
+// ── คิวรถ: การ์ด ───────────────────────────────────────────────────────────────
+async function resolveQueueBranch(source: Record<string, string> | undefined, userId: string): Promise<{ id: number; name: string } | null> {
+  if (source?.type === 'group' && source.groupId) {
+    const { rows } = await pool.query('SELECT id, name FROM branches WHERE line_group_id=$1 LIMIT 1', [source.groupId])
+    if (rows[0]) return rows[0]
+    const groupName = await getGroupName(source.groupId)
+    if (groupName) {
+      const br = await findBranchByGroupName(groupName)
+      if (br) { saveGroupId(br.id, source.groupId); return br }
+    }
+    return null
+  }
+  const ub = await getBranchFromLineUser(userId)
+  return ub ? { id: ub.branch_id, name: ub.branch_name } : null
+}
+
+const Q_HEAD = '#9b9484', Q_BG = '#F5EED8'
+function queueHeader(title: string, branchName: string) {
+  return {
+    type: 'box', layout: 'horizontal', alignItems: 'center', backgroundColor: Q_HEAD, paddingAll: '10px', spacing: 'sm',
+    contents: [
+      { type: 'text', text: title, color: '#ffffff', weight: 'bold', size: 'sm', flex: 3 },
+      { type: 'text', text: branchName, color: '#f5f5f4', size: 'xxs', flex: 3, align: 'end', wrap: false },
+    ],
+  }
+}
+
+function buildQueueTypeCard(b: { id: number; name: string }, notes: string[]) {
+  const btn = (label: string, sub: string, data: string) => ({
+    type: 'box', layout: 'vertical', flex: 1, backgroundColor: Q_HEAD, cornerRadius: '6px', paddingAll: '8px',
+    action: { type: 'postback', data, displayText: label },
+    contents: [
+      { type: 'text', text: label, size: 'sm', color: '#ffffff', align: 'center', weight: 'bold' },
+      { type: 'text', text: sub, size: 'xxs', color: '#f5f5f4', align: 'center' },
+    ],
+  })
+  return {
+    type: 'flex', altText: '🚚 จองรถ — เลือก เต็มคัน หรือ รอพ่วง',
+    contents: {
+      type: 'bubble', size: 'kilo',
+      header: queueHeader('🚚 จองรถ', b.name),
+      body: {
+        type: 'box', layout: 'vertical', paddingAll: '10px', spacing: 'sm', backgroundColor: Q_BG,
+        contents: [
+          ...(notes.length ? [{
+            type: 'box', layout: 'vertical', backgroundColor: '#fff7ed', cornerRadius: '6px', paddingAll: '6px',
+            contents: notes.map(n => ({ type: 'text', text: n, size: 'xxs', color: '#c2410c', wrap: true })),
+          }] : []),
+          { type: 'text', text: 'เลือกแบบจัดส่งก่อน', size: 'xs', color: '#6b6457', weight: 'bold' },
+          { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
+            btn('เต็มคัน', `ยอด ${FULL_MIN.toLocaleString('th-TH')}+ ก่อนแวต`, `QTYPE:full:${b.id}`),
+            btn('รอพ่วง', `ยอด ${POOL_MIN.toLocaleString('th-TH')}+ ก่อนแวต`, `QTYPE:pool:${b.id}`),
+          ] },
+          { type: 'text', text: 'รอบเช้า จันทร์–เสาร์ · จองล่วงหน้าได้ 7 วัน · ปิดจองเที่ยงวันก่อนหน้า', size: 'xxs', color: '#9b9484', wrap: true },
+        ],
+      },
+    },
+  }
+}
+
+async function buildQueueSlotCard(b: { id: number; name: string }, type: QueueType) {
+  const view = await getQueueView(b.id, type)
+  const ts = Date.now()
+  const urlFor = (date: string, truck: number) =>
+    `${BASE_URL}/booking2?branch_id=${b.id}&branch_name=${encodeURIComponent(b.name)}&q_date=${date}&q_truck=${truck}&q_type=${type}&t=${ts}`
+  const cell = (date: string, s: { truck: number; selectable: boolean; title: string; sub: string; mine: boolean }) => ({
+    type: 'box', layout: 'vertical', flex: 4, cornerRadius: '4px', paddingAll: '4px',
+    backgroundColor: s.selectable ? '#ffffff' : '#e5e7eb',
+    borderWidth: s.selectable ? '1px' : '0px', borderColor: Q_HEAD,
+    ...(s.selectable ? { action: { type: 'uri', label: 'เลือก', uri: urlFor(date, s.truck) } } : {}),
+    contents: [
+      { type: 'text', text: s.title, size: 'xxs', weight: 'bold', color: s.selectable ? '#374151' : '#9ca3af', wrap: true },
+      ...(s.sub ? [{ type: 'text', text: s.sub, size: 'xxs', color: s.selectable ? '#6b6457' : '#9ca3af', wrap: true }] : []),
+    ],
+  })
+  const rows: object[] = [
+    { type: 'box', layout: 'horizontal', spacing: 'xs', contents: [
+      { type: 'text', text: 'วัน', size: 'xxs', color: '#9b9484', weight: 'bold', flex: 2 },
+      { type: 'text', text: 'รถ 1', size: 'xxs', color: '#9b9484', weight: 'bold', flex: 4, align: 'center' },
+      { type: 'text', text: 'รถ 2', size: 'xxs', color: '#9b9484', weight: 'bold', flex: 4, align: 'center' },
+    ] },
+  ]
+  for (const d of view.days) {
+    rows.push({ type: 'box', layout: 'horizontal', spacing: 'xs', margin: 'xs', contents: [
+      { type: 'text', text: d.label, size: 'xxs', color: '#374151', weight: 'bold', flex: 2, gravity: 'center', wrap: true },
+      ...d.slots.map(s => cell(d.date, s)),
+    ] })
+  }
+  const anyOpen = view.days.some(d => d.slots.some(s => s.selectable))
+  return {
+    type: 'flex', altText: `🚚 คิวรถ ${type === 'full' ? 'เต็มคัน' : 'รอพ่วง'}`,
+    contents: {
+      type: 'bubble', size: 'mega',
+      header: queueHeader(`🚚 คิวรถ · ${type === 'full' ? 'เต็มคัน' : 'รอพ่วง'}`, b.name),
+      body: {
+        type: 'box', layout: 'vertical', paddingAll: '10px', spacing: 'none', backgroundColor: Q_BG,
+        contents: [
+          ...rows,
+          { type: 'separator', margin: 'sm', color: '#d1d5db' },
+          { type: 'text', margin: 'sm', size: 'xxs', color: anyOpen ? '#9b9484' : '#dc2626', wrap: true,
+            text: anyOpen
+              ? `กดช่องสีขาวเพื่อเข้าใบจอง${type === 'pool' ? ' · ระยะอ้อมคิดจากพิกัดสาขา (ไม่เกิน 15 กม.)' : ''}`
+              : 'สัปดาห์นี้ไม่มีรอบที่เลือกได้ ลองเลือกอีกแบบ หรือติดต่อแอดมิน' },
+          ...(type === 'pool' && view.noCoords ? [{ type: 'text', size: 'xxs', color: '#c2410c', wrap: true,
+            text: 'ยังไม่มีพิกัดสาขาหรือโกดัง ระบบคำนวณระยะอ้อมไม่ได้ แอดมินจะตรวจเส้นทางให้' }] : []),
+        ],
+      },
+    },
   }
 }
 
@@ -2668,6 +2795,14 @@ async function handleText(text: string, userId: string, replyToken: string, sour
     }])
   }
 
+  // ── จองรถ (ต้องพิมพ์คำนี้คำเดียว) → เลือก เต็มคัน / รอพ่วง ─────────────────
+  if (t === 'จองรถ') {
+    const b = await resolveQueueBranch(source, userId)
+    if (!b) return reply(replyToken, [{ type: 'text', text: '❌ ไม่พบสาขาของกลุ่มนี้ กรุณาพิมพ์ในกลุ่มไลน์ของสาขา' }])
+    const notes = await takeQueueNotes(b.id).catch(() => [] as string[])
+    return reply(replyToken, [buildQueueTypeCard(b, notes)])
+  }
+
   if (['ใบจอง', 'จอง', 'สั่งสินค้า', 'order', 'booking', 'เมนู', 'menu'].includes(t)) {
     // ── หาสาขา ───────────────────────────────────────────────────────────────
     const ts = Date.now()  // cache-bust: บังคับ LINE browser โหลดหน้าใหม่ทุกครั้ง
@@ -2706,7 +2841,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
     }
 
     // ── ดึงข้อมูล: ตรวจสอบบล็อก + ใบจองทั้งหมด (เหมือน finance page ยอดรวมใบจอง) ──
-    type OrderRow = { order_no: string; total_amount: number; nv_total: number | null; v_total: number | null; status: string; payment_status: string; created_at: string }
+    type OrderRow = { order_no: string; total_amount: number; nv_total: number | null; v_total: number | null; status: string; payment_status: string; created_at: string; bill_date?: string }
     let allOrders: OrderRow[] = []
     let blocked = false
     const emptySlips: WeekSlipData = { payCount: 0, payTotal: 0, storeCount: 0, storeTotal: 0 }
@@ -2744,7 +2879,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
     const thisMonStart = getWeekStartDate(0)
     const lastMonStart = getWeekStartDate(1)
     const twoMonStart  = getWeekStartDate(2)
-    const toDateStr = (o: OrderRow) => new Date(o.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' })
+    const toDateStr = (o: OrderRow) => o.bill_date ?? new Date(o.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' })
     const twoWeeksOrders = allOrders.filter(o => { const d = toDateStr(o); return d >= twoMonStart && d < lastMonStart })
     const lastWeekOrders = allOrders.filter(o => { const d = toDateStr(o); return d >= lastMonStart && d < thisMonStart })
     const weekOrders     = allOrders.filter(o => toDateStr(o) >= thisMonStart)
@@ -3026,7 +3161,12 @@ async function handleText(text: string, userId: string, replyToken: string, sour
     ] : []
 
     // ── สร้าง body ────────────────────────────────────────────────────────────
+    const queueNotes = branchId !== null ? await takeQueueNotes(branchId).catch(() => [] as string[]) : []
     const bodyContents: object[] = [
+      ...(queueNotes.length ? [{
+        type: 'box', layout: 'vertical', backgroundColor: '#fff7ed', cornerRadius: '6px', paddingAll: '6px', margin: 'none',
+        contents: queueNotes.map(n => ({ type: 'text', text: n, size: 'xxs', color: '#c2410c', wrap: true })),
+      }, { type: 'separator', margin: 'sm', color: '#e5e7eb' }] : []),
       ...(blocked ? [{
         type: 'box', layout: 'vertical', backgroundColor: '#fef2f2',
         cornerRadius: '6px', paddingAll: '6px', margin: 'none',

@@ -370,6 +370,10 @@ function Booking2Inner() {
   const autoPrint      = searchParams.get('print') === '1' // auto-trigger print on load
   const branchIdParam  = searchParams.get('branch_id')    // from LINE group auto-detect
   const branchNameParam = searchParams.get('branch_name') // from LINE group auto-detect
+  // คิวรถ: มาจากการ์ด "จองรถ" (q_date, q_truck, q_type=full|pool)
+  const qDateParam  = searchParams.get('q_date')
+  const qTruckParam = searchParams.get('q_truck')
+  const qTypeParam  = searchParams.get('q_type')
 
   const [products, setProducts]     = useState<CatalogProduct[]>([])
   const [loading, setLoading]       = useState(true)
@@ -393,6 +397,13 @@ function Booking2Inner() {
   const [sourceType, setSourceType]   = useState<'โกดัง' | 'หน้าร้าน' | 'โรงกล่อง' | 'โรงบับเบิล' | 'โรงกระบอก' | ''>('')
   const [vehicleType, setVehicleType] = useState<string>('')
   const [deliveryMethods, setDeliveryMethods] = useState<{ id: number; name: string }[]>([])
+  // ── คิวรถ ──
+  type QueueSel = { date: string; truck: number; type: 'full' | 'pool' }
+  type QSlot = { truck: number; selectable: boolean; state: string; title: string; sub: string; mine: boolean }
+  type QDay  = { date: string; label: string; closed: boolean; slots: QSlot[] }
+  const [queueSel, setQueueSel] = useState<QueueSel | null>(
+    qDateParam && qTruckParam ? { date: qDateParam, truck: Number(qTruckParam), type: qTypeParam === 'full' ? 'full' : 'pool' } : null)
+  const [queuePicker, setQueuePicker] = useState<{ type: 'full' | 'pool'; days: QDay[] | null; error: string | null } | null>(null)
   const [manualTotal, setManualTotal]         = useState<string>('')
   const [couponAmount, setCouponAmount]       = useState<string>('')
   const [appliedCouponCol, setAppliedCouponCol] = useState<'no-vat' | 'vat' | null>(null)
@@ -516,9 +527,16 @@ function Booking2Inner() {
         payment_status?: string;
         pickup_status?: string;
         linked_po_no?: string | null;
+        queue_date?: string | null;
+        queue_truck?: number | null;
+        queue_type?: string | null;
+        trip_id?: number | null;
       } | null) => {
         if (!order) { setEditError('ไม่พบใบจอง'); return }
         if (order.status === 'cancelled') { setEditError('ใบจองนี้ยกเลิกแล้ว แก้ไขไม่ได้'); return }
+        if (order.queue_date && order.queue_truck && order.trip_id) {
+          setQueueSel({ date: new Date(new Date(String(order.queue_date)).getTime() + 7 * 3600_000).toISOString().slice(0, 10), truck: Number(order.queue_truck), type: order.queue_type === 'full' ? 'full' : 'pool' })
+        }
         setEditLockReason(
           order.payment_status === 'paid' ? 'ใบจองนี้ชำระแล้ว'
           : order.pickup_status === 'picked_up' ? 'ใบจองนี้ขึ้นของแล้ว'
@@ -758,10 +776,54 @@ function Booking2Inner() {
         setSourceType('โกดัง')
         setVehicleType('จองรถ60000')
       } else if (hasOther) {
-        if (vehicleType === 'จองรถ60000' || vehicleType === 'รถโรงงาน') setVehicleType('')
+        if ((vehicleType === 'จองรถ60000' && queueSel?.type !== 'full') || vehicleType === 'รถโรงงาน') setVehicleType('')
       }
     }
-  }, [pending, foyPending, products, sourceType, vehicleType, withdrawalTypes, deliveryMethods, withdrawalTypeId])
+  }, [pending, foyPending, products, sourceType, vehicleType, withdrawalTypes, deliveryMethods, withdrawalTypeId, queueSel])
+
+  // ── คิวรถ: ชื่อจัดส่งของแต่ละแบบ ──
+  const queueTypeOf = (v: string): 'full' | 'pool' | null => v === 'จองรถ60000' ? 'full' : v.includes('รอพ่วง') ? 'pool' : null
+  // มาจากการ์ด → เลือกจัดส่งให้ตามแบบที่กด
+  useEffect(() => {
+    if (!queueSel || !deliveryMethods.length) return
+    const want = queueSel.type === 'full'
+      ? (deliveryMethods.find(d => d.name === 'จองรถ60000')?.name ?? 'จองรถ60000')
+      : (deliveryMethods.find(d => d.name.includes('รอพ่วง'))?.name ?? 'รอพ่วง')
+    if (queueTypeOf(vehicleType) !== queueSel.type) setVehicleType(want)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queueSel, deliveryMethods])
+  // เปลี่ยนจัดส่งเป็นแบบอื่น → ล้างรอบที่เลือก
+  useEffect(() => {
+    if (!queueSel || !vehicleType) return
+    if (queueTypeOf(vehicleType) !== queueSel.type) setQueueSel(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vehicleType])
+
+  const currentBranchId = (): number | null => {
+    try { const bs = JSON.parse(localStorage.getItem('branch_session') ?? 'null'); if (bs?.branch_id) return Number(bs.branch_id) } catch { /* ignore */ }
+    return branchIdParam ? Number(branchIdParam) : null
+  }
+  const openQueuePicker = async (type: 'full' | 'pool') => {
+    setQueuePicker({ type, days: null, error: null })
+    const bid = currentBranchId()
+    const qs = new URLSearchParams({ type })
+    if (bid) qs.set('branch_id', String(bid)); else if (branchInfo?.name) qs.set('branch_name', branchInfo.name)
+    if (editOrderNo) qs.set('order_no', editOrderNo)
+    try {
+      const r = await fetch(`/api/truck-queue?${qs}`)
+      const j = await r.json()
+      if (!r.ok) throw new Error(j?.message ?? 'โหลดคิวรถไม่สำเร็จ')
+      setQueuePicker({ type, days: j.days, error: null })
+    } catch (e) {
+      setQueuePicker({ type, days: [], error: (e instanceof Error && e.message) || 'โหลดคิวรถไม่สำเร็จ' })
+    }
+  }
+  const THAI_DOW_Q = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.']
+  const THAI_MON_Q = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
+  const queueLabel = (q: QueueSel) => {
+    const d = new Date(q.date + 'T00:00:00Z')
+    return `${q.type === 'full' ? 'เต็มคัน' : 'รอพ่วง'} · รอบเช้า ${THAI_DOW_Q[d.getUTCDay()]} ${d.getUTCDate()} ${THAI_MON_Q[d.getUTCMonth()]} · รถ ${q.truck}`
+  }
 
   // Extract inch number from a product name, e.g. "กระบอก 3 นิ้ว" → "3", "ฝาปิด 1.5"" → "1.5"
   const extractInch = useCallback((name: string): string | null => {
@@ -983,6 +1045,8 @@ function Booking2Inner() {
   const handleSave = async () => {
     if (!pendingCount && !hasFoyPending && !editOrderNo) return
     if (vehicleType === '') { setSaveMsg('⚠ กรุณาเลือก รูปแบบการจัดส่ง ก่อนบันทึก'); return }
+    const needQueue = queueTypeOf(vehicleType)
+    if (needQueue && (!queueSel || queueSel.type !== needQueue)) { setSaveMsg('⚠ กรุณากด "🚚 เลือกรอบรถ" ก่อนบันทึก'); return }
     if (!isAutoForced && withdrawalTypeId === null) { setSaveMsg('⚠ กรุณาเลือก เบิกของ ก่อนบันทึก'); return }
     setSaving(true)
     setSaveMsg(null)
@@ -1012,12 +1076,15 @@ function Booking2Inner() {
             v_total:  vatColTotal  > 0 ? vatColTotal  : null,
             coupon_amount: appliedCouponVal > 0 ? appliedCouponVal : 0,
             coupon_col: appliedCouponCol ?? null,
+            queue: queueTypeOf(vehicleType) ? queueSel : null,
           }),
         })
         if (!res.ok) {
           const j = await res.json().catch(() => null) as { message?: string } | null
           throw new Error(j?.message ?? '')
         }
+        const saved = await res.json().catch(() => null) as { queue_error?: string } | null
+        if (saved?.queue_error) alert(saved.queue_error)
         setPending({})
         setFoyPending({})
         setFoyItemPending({})
@@ -1047,9 +1114,16 @@ function Booking2Inner() {
             v_total:  vatColTotal  > 0 ? vatColTotal  : null,
             coupon_amount: appliedCouponVal > 0 ? appliedCouponVal : 0,
             coupon_col: appliedCouponCol ?? null,
+            queue: queueTypeOf(vehicleType) ? queueSel : null,
           }),
         })
-        if (!res.ok) throw new Error()
+        if (!res.ok) {
+          const j = await res.json().catch(() => null) as { message?: string } | null
+          throw new Error(j?.message ?? '')
+        }
+        const created = await res.json().catch(() => null) as { queue_error?: string } | null
+        if (created?.queue_error) alert(created.queue_error)
+        setQueueSel(null)
         setPending({})
         setFoyPending({})
         setFoyItemPending({})
@@ -1348,7 +1422,9 @@ function Booking2Inner() {
   // เมื่อดู/พิมพ์ใบจองที่มีอยู่แล้ว ใช้ยอดที่เก็บไว้ใน DB แทนยอดที่คำนวณใหม่
   const displayNvTotal = (editOrderNo && storedNvTotal != null) ? storedNvTotal : noVatColTotal
   const displayVTotal  = (editOrderNo && storedVTotal  != null) ? storedVTotal  : vatColTotal
-  const cannotBook25k   = vehicleType === 'จองรถ60000' && effectiveTotal < 25000 && !vehicleType.includes('รับเอง')
+  // เต็มคัน: ยอดก่อนแวต (ช่องโนแวต + ช่องรวมแวต ÷ 1.07) ต้องถึง 25,000
+  const preVatTotal     = Math.round((noVatColTotal + vatColTotal / 1.07) * 100) / 100
+  const cannotBook25k   = vehicleType === 'จองรถ60000' && preVatTotal < 25000 && !vehicleType.includes('รับเอง')
 
   const BOX_GROUPS_RENDER = new Set(['กล่อง', 'กล่อง Thank You', 'กล่องผลไม้ 5 ชั้น', 'กล่อง 5 ชั้น', 'กล่องเอกสาร'])
   let boxTotal = 0, hasNonBoxItems = false
@@ -1762,7 +1838,7 @@ function Booking2Inner() {
                 </button>
                 {!isAutoForced && withdrawalTypeId === null && <span className="text-red-400 text-xs font-semibold">⚠ กรุณาเลือก เบิกของ</span>}
                 {vehicleType === '' && <span className="text-red-400 text-xs font-semibold">⚠ กรุณาเลือก รูปแบบการจัดส่ง</span>}
-                {cannotBook25k && <span className="text-red-400 text-sm font-semibold">⛔ ยอดไม่ถึง 25,000 — เลือกเต็มคันไม่ได้</span>}
+                {cannotBook25k && <span className="text-red-400 text-sm font-semibold">⛔ ยอดก่อนแวตไม่ถึง 25,000 — เลือกเต็มคันไม่ได้</span>}
                 {bubbleWarning && <span className="text-red-400 text-sm font-semibold">{bubbleWarning}</span>}
                 {factoryHint && <span className="text-red-400 text-sm font-semibold">{factoryHint}</span>}
                 {bubbleBonusLabel && <span className="text-green-300 text-sm font-semibold">{bubbleBonusLabel}</span>}
@@ -1787,7 +1863,7 @@ function Booking2Inner() {
                 </button>
                 {!isAutoForced && withdrawalTypeId === null && <span className="text-red-400 text-xs font-semibold">⚠ กรุณาเลือก เบิกของ</span>}
                 {vehicleType === '' && <span className="text-red-400 text-xs font-semibold">⚠ กรุณาเลือก รูปแบบการจัดส่ง</span>}
-                {cannotBook25k && <span className="text-red-400 text-sm font-semibold">⛔ ยอดไม่ถึง 25,000 — เลือกเต็มคันไม่ได้</span>}
+                {cannotBook25k && <span className="text-red-400 text-sm font-semibold">⛔ ยอดก่อนแวตไม่ถึง 25,000 — เลือกเต็มคันไม่ได้</span>}
                 {bubbleWarning && <span className="text-red-400 text-sm font-semibold">{bubbleWarning}</span>}
                 {factoryHint && <span className="text-red-400 text-sm font-semibold">{factoryHint}</span>}
                 {bubbleBonusLabel && <span className="text-green-300 text-sm font-semibold">{bubbleBonusLabel}</span>}
@@ -1826,6 +1902,48 @@ function Booking2Inner() {
 
       {/* Main — transform:scale fits A4 to screen (iOS-safe; zoom causes thick borders on Safari) */}
       <main>
+        {queuePicker && (
+          <div className="no-print fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-3" onClick={() => setQueuePicker(null)}>
+            <div className="w-full max-w-md rounded-xl overflow-hidden shadow-2xl bg-[#F5EED8]" onClick={e => e.stopPropagation()}>
+              <div className="bg-[#9b9484] text-white px-4 py-2.5 flex items-center justify-between">
+                <span className="font-bold text-sm">🚚 เลือกรอบรถ · {queuePicker.type === 'full' ? 'เต็มคัน' : 'รอพ่วง'}</span>
+                <button onClick={() => setQueuePicker(null)} className="text-white/80 text-lg leading-none">✕</button>
+              </div>
+              <div className="p-3">
+                {!queuePicker.days ? (
+                  <div className="text-center text-sm text-gray-500 py-6">กำลังโหลดคิวรถ...</div>
+                ) : queuePicker.error ? (
+                  <div className="text-center text-sm text-red-500 py-6">{queuePicker.error}</div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-[64px_1fr_1fr] gap-1 text-[11px] font-bold text-[#9b9484] mb-1">
+                      <div>วัน</div><div className="text-center">รถ 1</div><div className="text-center">รถ 2</div>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {queuePicker.days.map(d => (
+                        <div key={d.date} className="grid grid-cols-[64px_1fr_1fr] gap-1">
+                          <div className="text-[12px] font-bold text-gray-700 self-center">{d.label}</div>
+                          {d.slots.map(sl => {
+                            const chosen = queueSel?.date === d.date && queueSel?.truck === sl.truck && queueSel?.type === queuePicker.type
+                            return (
+                              <button key={sl.truck} type="button" disabled={!sl.selectable}
+                                onClick={() => { setQueueSel({ date: d.date, truck: sl.truck, type: queuePicker.type }); setQueuePicker(null) }}
+                                className={`text-left rounded px-1.5 py-1 leading-tight border ${chosen ? 'bg-[#9b9484] text-white border-[#9b9484]' : sl.selectable ? 'bg-white border-[#9b9484] text-gray-700 hover:bg-[#fbf8ee]' : 'bg-gray-200 border-gray-200 text-gray-400 cursor-not-allowed'}`}>
+                                <div className="text-[11px] font-bold">{sl.title}</div>
+                                {sl.sub && <div className={`text-[10px] ${chosen ? 'text-white/90' : ''}`}>{sl.sub}</div>}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                    <p className="mt-2 text-[10px] text-[#9b9484]">รอบเช้า จันทร์–เสาร์ · จองล่วงหน้า 7 วัน · ปิดจองเที่ยงวันก่อนหน้า{queuePicker.type === 'pool' ? ' · อ้อมไม่เกิน 15 กม.' : ''}</p>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
         <div className="py-3 px-2 flex justify-center">
 
           {/* ── ยังไม่ได้ระบุสาขา → lock screen (ยกเว้น edit mode — ผ่าน orders page มาแล้ว) ── */}
@@ -2138,8 +2256,21 @@ function Booking2Inner() {
                                   </select>
                                   {cannotBook25k && (
                                     <div className="text-[7px] text-red-600 font-bold leading-tight">
-                                      จองไม่ได้ — ยอดไม่ถึง 60,000
+                                      เต็มคันต้องยอดก่อนแวต 25,000
                                     </div>
+                                  )}
+                                  {queueTypeOf(vehicleType) && !stockPrintMode && (
+                                    queueSel && queueSel.type === queueTypeOf(vehicleType) ? (
+                                      <button type="button" onClick={() => openQueuePicker(queueSel.type)}
+                                        className="no-print text-left text-[9px] font-semibold text-[#6b6457] leading-tight underline decoration-dotted">
+                                        🚚 {queueLabel(queueSel)} (เปลี่ยน)
+                                      </button>
+                                    ) : (
+                                      <button type="button" onClick={() => openQueuePicker(queueTypeOf(vehicleType)!)}
+                                        className="no-print rounded bg-[#9b9484] text-white text-[10px] font-bold px-1 py-0.5">
+                                        🚚 เลือกรอบรถ
+                                      </button>
+                                    )
                                   )}
                                 </div>
                               </td>,

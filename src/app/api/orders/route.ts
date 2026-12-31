@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import pool from '@/lib/db'
 import { getStaffRole } from '@/lib/auth'
+import { checkReserve, reserveQueue, releaseQueue, preVatOf, type QueueReq } from '@/lib/truck-queue'
+
+function parseQueue(q: unknown): QueueReq | null {
+  if (!q || typeof q !== 'object') return null
+  const o = q as { date?: string; truck?: number; type?: string }
+  if (!o.date || !/^\d{4}-\d{2}-\d{2}$/.test(o.date) || !o.truck) return null
+  return { date: o.date, truck: Number(o.truck), type: o.type === 'full' ? 'full' : 'pool' }
+}
 
 // เทียบจำนวนสินค้า 2 ชุด (ไม่สนลำดับ / รายการที่เป็น 0)
 function qtyKey(o: unknown): string {
@@ -548,7 +556,9 @@ async function deductStock(quantities: Record<string, number>) {
 // ── POST — create new order ───────────────────────────────────────────────────
 
 export async function POST(request: Request) {
-  const { total_amount, quantities, branch_id, source_type, vehicle_type, branch_name, foy_quantities, foy_item_quantities, withdrawal_type_id, priorities, nv_total, v_total, coupon_amount, coupon_col } = await request.json()
+  const postBody = await request.json()
+  const { total_amount, quantities, branch_id, source_type, vehicle_type, branch_name, foy_quantities, foy_item_quantities, withdrawal_type_id, priorities, nv_total, v_total, coupon_amount, coupon_col } = postBody
+  const queueReq = parseQueue(postBody.queue)
   await pool.query(CREATE_TABLE)
   await pool.query(`ALTER TABLE booking_orders ADD COLUMN IF NOT EXISTS branch_id INT`).catch(() => {})
   await pool.query(`ALTER TABLE booking_orders ADD COLUMN IF NOT EXISTS withdrawal_type_id INT`).catch(() => {})
@@ -563,7 +573,20 @@ export async function POST(request: Request) {
     if (branchRows.length > 0) resolvedBranchId = branchRows[0].id
   }
 
+  // คิวรถ: ตรวจก่อนบันทึก (เต็มคัน/รอพ่วง · ยอดก่อนแวต · ปิดจอง · ระยะอ้อม)
+  if (queueReq) {
+    if (!resolvedBranchId) return NextResponse.json({ error: 'queue', message: 'ไม่พบสาขา จองคิวรถไม่ได้' }, { status: 409 })
+    const chk = await checkReserve(resolvedBranchId, queueReq, preVatOf({ nv_total, v_total, total_amount }))
+    if (!chk.ok) return NextResponse.json({ error: 'queue', message: chk.message }, { status: 409 })
+  }
+
   let order_no = genOrderNo()
+  // จองคิวรถหลังบันทึกใบจอง (ถ้ารอบเพิ่งเต็มระหว่างนั้น ใบจองยังบันทึกอยู่ แจ้งให้เลือกรอบใหม่)
+  const withQueue = async (row: Record<string, unknown>) => {
+    if (!queueReq) return row
+    const r = await reserveQueue(String(row.order_no), queueReq).catch(e => ({ ok: false as const, message: String(e) }))
+    return r.ok ? { ...row, queue_label: r.label } : { ...row, queue_error: `บันทึกใบจองแล้ว แต่จองคิวรถไม่สำเร็จ: ${r.message}` }
+  }
 
   try {
     const { rows } = await pool.query(
@@ -575,7 +598,7 @@ export async function POST(request: Request) {
     )
     if (source_type === 'โกดัง') await deductStock(quantities ?? {})
     notifyNewBooking(rows[0].order_no)
-    return NextResponse.json(rows[0], { status: 201 })
+    return NextResponse.json(await withQueue(rows[0]), { status: 201 })
   } catch (e: unknown) {
     if ((e as { code?: string }).code === '23505') {
       order_no = order_no + String(new Date().getUTCSeconds()).padStart(2, '0')
@@ -588,7 +611,7 @@ export async function POST(request: Request) {
       )
       if (source_type === 'โกดัง') await deductStock(quantities ?? {})
       notifyNewBooking(rows[0].order_no)
-      return NextResponse.json(rows[0], { status: 201 })
+      return NextResponse.json(await withQueue(rows[0]), { status: 201 })
     }
     throw e
   }
@@ -710,6 +733,21 @@ export async function PATCH(request: NextRequest) {
     }
   }
 
+  // คิวรถ: queue = {date,truck,type} จอง/ย้าย · null = ออกจากคิว · ไม่ส่ง = ไม่เปลี่ยน
+  const patchQueue = body.queue === undefined ? undefined : parseQueue(body.queue)
+  if (patchQueue && status !== 'cancelled') {
+    const { rows: br } = await pool.query(`SELECT branch_id, nv_total, v_total, total_amount FROM booking_orders WHERE order_no = $1`, [order_no])
+    if (br[0]?.branch_id) {
+      const amt = preVatOf({
+        nv_total: nv_total !== undefined ? nv_total : br[0].nv_total,
+        v_total: v_total !== undefined ? v_total : br[0].v_total,
+        total_amount: total_amount !== undefined ? total_amount : br[0].total_amount,
+      })
+      const chk = await checkReserve(br[0].branch_id, patchQueue, amt, order_no)
+      if (!chk.ok) return NextResponse.json({ error: 'queue', message: chk.message }, { status: 409 })
+    }
+  }
+
   // Load old quantities + source_type for stock adjustment logic
   let oldQuantities: Record<string, number> = {}
   let oldSourceType: string | null = null
@@ -783,6 +821,19 @@ export async function PATCH(request: NextRequest) {
       [JSON.stringify(q), JSON.stringify(fq), JSON.stringify(fiq), poTotal, syncPoNo])
   }
 
+  // คิวรถหลังบันทึก
+  let queueInfo: Record<string, string> = {}
+  if (rows[0]) {
+    if (status === 'cancelled') {
+      await releaseQueue(order_no, { unhold: false }).catch(e => console.error('[queue release]', e))
+    } else if (patchQueue) {
+      const r = await reserveQueue(order_no, patchQueue).catch(e => ({ ok: false as const, message: String(e) }))
+      queueInfo = r.ok ? { queue_label: r.label } : { queue_error: `บันทึกใบจองแล้ว แต่จองคิวรถไม่สำเร็จ: ${r.message}` }
+    } else if (body.queue === null) {
+      await releaseQueue(order_no, { unhold: true }).catch(e => console.error('[queue release]', e))
+    }
+  }
+
   // แจ้ง LINE
   const updated = rows[0]
   if (status === 'cancelled') {
@@ -795,5 +846,5 @@ export async function PATCH(request: NextRequest) {
     ).catch(e => console.error('[PATCH notifyCancelBooking]', e))
   }
 
-  return NextResponse.json(rows[0])
+  return NextResponse.json({ ...rows[0], ...queueInfo })
 }

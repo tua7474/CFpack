@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import pool from '@/lib/db'
 import { pushDriverCard, notifyBranchArrived } from '@/lib/driver-card'
 import { bestInsertionRoute, calcRouteKm, type Coord, type Depot } from '@/lib/route-optimizer'
+import { onStopDelivered, onStopFailed } from '@/lib/truck-queue'
 
 // ── Ensure tables ─────────────────────────────────────────────────────────────
 
@@ -291,6 +292,9 @@ export async function PATCH(req: NextRequest) {
           )
         }
       }
+      // คิวรถ: ส่งแล้ว → ปลดพักบิล (เริ่มคิดเงินวันส่ง) · ส่งไม่สำเร็จ → พักบิลต่อ หารอบถัดไปให้
+      if (status === 'delivered') await onStopDelivered(id).catch(e => console.error('[queue delivered]', e))
+      if (status === 'skipped' || status === 'failed') await onStopFailed(id).catch(e => console.error('[queue failed]', e))
       // notifications: ส่งสำเร็จ → แจ้งสาขา + อัปเดตการ์ดคนขับ
       if (status === 'delivered' || status === 'skipped') {
         pool.query(`
