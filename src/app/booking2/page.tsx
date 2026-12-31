@@ -1,6 +1,7 @@
 'use client'
 
 import { Fragment, useState, useEffect, useCallback, Suspense, useRef } from 'react'
+import { truckName } from '@/lib/trucks'
 import { flushSync } from 'react-dom'
 import Link from 'next/link'
 import { useSearchParams, useRouter } from 'next/navigation'
@@ -822,7 +823,7 @@ function Booking2Inner() {
   const THAI_MON_Q = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
   const queueLabel = (q: QueueSel) => {
     const d = new Date(q.date + 'T00:00:00Z')
-    return `${q.type === 'full' ? 'เต็มคัน' : 'รอพ่วง'} · รอบเช้า ${THAI_DOW_Q[d.getUTCDay()]} ${d.getUTCDate()} ${THAI_MON_Q[d.getUTCMonth()]} · รถ ${q.truck}`
+    return `${q.type === 'full' ? 'เต็มคัน' : 'รอพ่วง'} · รอบเช้า ${THAI_DOW_Q[d.getUTCDay()]} ${d.getUTCDate()} ${THAI_MON_Q[d.getUTCMonth()]} · ${truckName(q.truck)}`
   }
 
   // Extract inch number from a product name, e.g. "กระบอก 3 นิ้ว" → "3", "ฝาปิด 1.5"" → "1.5"
@@ -1917,7 +1918,7 @@ function Booking2Inner() {
                 ) : (
                   <>
                     <div className="grid grid-cols-[64px_1fr_1fr] gap-1 text-[11px] font-bold text-[#9b9484] mb-1">
-                      <div>วัน</div><div className="text-center">รถ 1</div><div className="text-center">รถ 2</div>
+                      <div>วัน</div><div className="text-center">{truckName(1)}</div><div className="text-center">{truckName(2)}</div>
                     </div>
                     <div className="flex flex-col gap-1">
                       {queuePicker.days.map(d => (

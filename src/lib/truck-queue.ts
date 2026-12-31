@@ -1,5 +1,5 @@
 // ── คิวรถ (จองรถ) ─────────────────────────────────────────────────────────────
-// รอบเช้า จันทร์–เสาร์ รถ 1 / รถ 2 · จองล่วงหน้าได้ 7 วัน · ปิดจองเที่ยงวันก่อนหน้า
+// รอบเช้า จันทร์–เสาร์ รถ 2 คัน (ชื่อรถอยู่ที่ src/lib/trucks.ts) · จองล่วงหน้าได้ 7 วัน · ปิดจองเที่ยงวันก่อนหน้า
 // เต็มคัน (main) : ยอดก่อนแวต ≥ 25,000 → เป็นสาขาหลักของรอบ (1 รอบ = 1 สาขาหลัก)
 // รอพ่วง (pool)  : ยอดก่อนแวต ≥ 5,000
 //   - พ่วงรอบสาขาหลัก : ยอดพ่วงรวมไม่เกิน pool_cap (ตั้งต้น 10,000) · อ้อมไม่เกิน 15 กม.
@@ -8,6 +8,7 @@
 // ใบจองที่อยู่ในคิว → พักบิลอัตโนมัติ จนกว่าจุดส่งนั้นจะถูกกด "ส่งแล้ว" (วันเริ่มคิดเงิน = วันส่ง)
 import pool from '@/lib/db'
 import { haversineKm } from '@/lib/route-optimizer'
+import { truckName } from '@/lib/trucks'
 
 export type QueueType = 'full' | 'pool'
 export const FULL_MIN = 25000
@@ -57,7 +58,7 @@ export function dayLabel(ymd: string): string {
   const d = new Date(ymd + 'T00:00:00Z')
   return `${THAI_DOW[d.getUTCDay()]} ${d.getUTCDate()} ${THAI_MON[d.getUTCMonth()]}`
 }
-export function slotLabel(ymd: string, truck: number) { return `รอบเช้า ${dayLabel(ymd)} · รถ ${truck}` }
+export function slotLabel(ymd: string, truck: number) { return `รอบเช้า ${dayLabel(ymd)} · ${truckName(truck)}` }
 
 // วันที่จองได้: พรุ่งนี้ถึง 7 วัน ไม่รวมวันอาทิตย์ · ปิดจองเที่ยงวันก่อนหน้า
 export function queueDays(now = new Date()): { date: string; label: string; closed: boolean }[] {

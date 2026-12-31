@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import pool from '@/lib/db'
 
-const SEED = ['รถCF01', 'รถCF02', 'ขนส่งพัสดุ', 'Grab-Bolt', 'สาขารับเอง']
+import { truckName } from '@/lib/trucks'
+
+const SEED = [truckName(1), truckName(2), 'ขนส่งพัสดุ', 'Grab-Bolt', 'สาขารับเอง']
 
 async function ensureTable() {
   await pool.query(`
@@ -18,6 +20,9 @@ async function ensureTable() {
       await pool.query(`INSERT INTO delivery_methods (name) VALUES ($1)`, [name])
     }
   }
+  // เปลี่ยนชื่อตัวเลือกเดิม (เฉพาะชื่อตัวเลือก ไม่แก้ใบจองที่บันทึกไปแล้ว)
+  await pool.query(`UPDATE delivery_methods SET name = $1 WHERE name = 'รถCF01'`, [truckName(1)])
+  await pool.query(`UPDATE delivery_methods SET name = $1 WHERE name = 'รถCF02'`, [truckName(2)])
 }
 
 export async function GET() {

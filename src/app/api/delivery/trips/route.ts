@@ -3,6 +3,7 @@ import pool from '@/lib/db'
 import { pushDriverCard, notifyBranchArrived } from '@/lib/driver-card'
 import { bestInsertionRoute, calcRouteKm, type Coord, type Depot } from '@/lib/route-optimizer'
 import { onStopDelivered, onStopFailed } from '@/lib/truck-queue'
+import { truckName } from '@/lib/trucks'
 
 // ── Ensure tables ─────────────────────────────────────────────────────────────
 
@@ -305,7 +306,7 @@ export async function PATCH(req: NextRequest) {
         `, [id]).then(async ({ rows: [info] }) => {
           if (!info) return
           if (status === 'delivered') {
-            const tn = info.truck_no === 1 ? 'CF01 (อ๊อบ)' : 'CF02 (ต้น)'
+            const tn = truckName(info.truck_no)
             await notifyBranchArrived(info.branch_id, tn)
           }
           await pushDriverCard(info.trip_id)

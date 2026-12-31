@@ -1,6 +1,7 @@
 'use client'
 
 import { Fragment, useState, useEffect, useCallback } from 'react'
+import { truckName } from '@/lib/trucks'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
@@ -25,8 +26,8 @@ const DAY_COLORS = [
 ]
 
 const TRUCKS = [
-  { no: 1, name: 'อ๊อบ 4 ฒญ', badge: 'bg-blue-600  text-white' },
-  { no: 2, name: 'ต้น 3 ฒท',  badge: 'bg-violet-600 text-white' },
+  { no: 1, name: truckName(1), badge: 'bg-blue-600  text-white' },
+  { no: 2, name: truckName(2), badge: 'bg-violet-600 text-white' },
 ]
 
 // Returns ISO date string (YYYY-MM-DD) of the Monday of the current week + offset weeks
@@ -662,8 +663,8 @@ function DriverSettings() {
       </div>
       <div className="p-3 flex flex-col gap-2.5">
         {([
-          { k: 'cf01' as const, label: 'CF01 (อ๊อบ)' },
-          { k: 'cf02' as const, label: 'CF02 (ต้น)'  },
+          { k: 'cf01' as const, label: truckName(1) },
+          { k: 'cf02' as const, label: truckName(2) },
         ]).map(({ k, label }) => (
           <div key={k} className="flex items-center gap-2">
             <span className="text-xs font-medium text-gray-600 w-24 shrink-0">{label}</span>

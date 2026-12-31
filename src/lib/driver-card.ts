@@ -1,4 +1,5 @@
 import pool from '@/lib/db'
+import { truckName } from '@/lib/trucks'
 import { pushLine } from '@/lib/line-push'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -35,7 +36,7 @@ function buildSkipBtn(label: string, data: string): object {
 
 export function buildDriverCardFlex(trip: DriverTrip): object {
   const TRUCK_COLOR = trip.truck_no === 1 ? '#1d4ed8' : '#7c3aed'
-  const TRUCK_NAME  = trip.truck_no === 1 ? 'อ๊อบ CF01' : 'ต้น CF02'
+  const TRUCK_NAME  = truckName(trip.truck_no)
 
   const nextStop       = trip.stops.find(s => s.status === 'pending')
   const deliveredCount = trip.stops.filter(s => s.status === 'delivered').length

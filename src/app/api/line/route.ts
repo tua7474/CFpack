@@ -3,6 +3,7 @@ import * as crypto from 'crypto'
 import pool from '@/lib/db'
 import { buildDriverCardFlex, fetchTripFull, notifyBranchArrived } from '@/lib/driver-card'
 import { haversineKm, bestInsertionRoute, calcRouteKm, type Coord, type Depot } from '@/lib/route-optimizer'
+import { truckName, TRUCK_ALIASES } from '@/lib/trucks'
 import { getQueueView, takeQueueNotes, onStopDelivered, onStopFailed, FULL_MIN, POOL_MIN, type QueueType } from '@/lib/truck-queue'
 
 const TOKEN  = process.env.LINE_CHANNEL_ACCESS_TOKEN!
@@ -164,8 +165,8 @@ async function buildTripPlan(targetDate: string): Promise<TruckPlan[] | null> {
   if (!sched.length) return []
 
   const TRUCKS_META = [
-    { no: 1, name: 'อ๊อบ CF01' },
-    { no: 2, name: 'ต้น CF02'  },
+    { no: 1, name: truckName(1) },
+    { no: 2, name: truckName(2) },
   ]
 
   return TRUCKS_META.map(truck => {
@@ -2192,7 +2193,7 @@ async function handlePostback(data: string, userId: string, replyToken: string, 
       WHERE s.id = $1
     `, [stopId])
     if (info) {
-      const tn = info.truck_no === 1 ? 'CF01 (อ๊อบ)' : 'CF02 (ต้น)'
+      const tn = truckName(info.truck_no)
       notifyBranchArrived(info.branch_id, tn).catch(console.error)
     }
 
@@ -2398,8 +2399,8 @@ async function buildQueueSlotCard(b: { id: number; name: string }, type: QueueTy
   const rows: object[] = [
     { type: 'box', layout: 'horizontal', spacing: 'xs', contents: [
       { type: 'text', text: 'วัน', size: 'xxs', color: '#9b9484', weight: 'bold', flex: 2 },
-      { type: 'text', text: 'รถ 1', size: 'xxs', color: '#9b9484', weight: 'bold', flex: 4, align: 'center' },
-      { type: 'text', text: 'รถ 2', size: 'xxs', color: '#9b9484', weight: 'bold', flex: 4, align: 'center' },
+      { type: 'text', text: truckName(1), size: 'xxs', color: '#9b9484', weight: 'bold', flex: 4, align: 'center' },
+      { type: 'text', text: truckName(2), size: 'xxs', color: '#9b9484', weight: 'bold', flex: 4, align: 'center' },
     ] },
   ]
   for (const d of view.days) {
@@ -2646,21 +2647,21 @@ async function handleText(text: string, userId: string, replyToken: string, sour
   // ── คิวรถ — ปิดชั่วคราว ──────────────────────────────────────────────────────
   // if (t.startsWith('คิวรถ')) { ... }
 
-  // ── ตั้งคนขับ CF01/CF02 — ลงทะเบียน LINE ID ของคนขับ ─────────────────────────
+  // ── ตั้งคนขับ CHAMP/REVO (หรือ CF01/CF02) — ลงทะเบียน LINE ID ของคนขับ ─────────────────────────
   if (t.startsWith('ตั้งคนขับ')) {
     const userInfo = await getBranchFromLineUser(userId)
     if (!await isLineAdmin(userId, source) && !userInfo) {
       return reply(replyToken, [{ type: 'text', text: '❌ ต้องลงทะเบียนในระบบก่อน\nพิมพ์: ลงทะเบียน 0812345678' }])
     }
     const arg = t.replace('ตั้งคนขับ', '').trim().toLowerCase()
-    const truckNo = (arg.includes('1') || arg.includes('cf01')) ? 1
-                  : (arg.includes('2') || arg.includes('cf02')) ? 2 : null
+    const truckNo = TRUCK_ALIASES[1].some(a => arg.includes(a)) ? 1
+                  : TRUCK_ALIASES[2].some(a => arg.includes(a)) ? 2 : null
     if (!truckNo) {
-      return reply(replyToken, [{ type: 'text', text: '❌ ระบุรถให้ถูกต้อง\nตัวอย่าง: ตั้งคนขับ CF01' }])
+      return reply(replyToken, [{ type: 'text', text: `❌ ระบุรถให้ถูกต้อง\nตัวอย่าง: ตั้งคนขับ CHAMP (${truckName(1)}) หรือ ตั้งคนขับ REVO (${truckName(2)})` }])
     }
     await ensureTable()
     await setSetting(`driver_line_id_truck_${truckNo}`, userId)
-    const name = truckNo === 1 ? 'CF01 (อ๊อบ)' : 'CF02 (ต้น)'
+    const name = truckName(truckNo)
     return reply(replyToken, [{
       type: 'text',
       text: `✅ ลงทะเบียนคนขับ ${name} แล้วครับ\n\nจากนี้คุณจะได้รับการ์ดคิวรถเมื่อรอบวิ่งเริ่มต้น\nพิมพ์ "คิวฉัน" เพื่อดูรอบวิ่งวันนี้ได้เลยครับ`,
@@ -2680,7 +2681,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
     if (!truckNo) {
       return reply(replyToken, [{
         type: 'text',
-        text: '❌ ไม่พบข้อมูลคนขับ\nกรุณาพิมพ์ก่อน: ตั้งคนขับ CF01 (หรือ CF02)',
+        text: '❌ ไม่พบข้อมูลคนขับ\nกรุณาพิมพ์ก่อน: ตั้งคนขับ CHAMP (หรือ REVO)',
       }])
     }
 
