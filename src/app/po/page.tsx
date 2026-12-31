@@ -474,7 +474,7 @@ function POInner() {
 
   // Auto-reset vehicle if total drops below 25,000
   useEffect(() => {
-    if (vehicleType !== 'จองรถ60000') return
+    if (vehicleType !== 'จองรถ' && vehicleType !== 'จองรถ60000') return
     let total = 0
     if (manualTotal !== '') {
       total = parseFloat(manualTotal) || 0
@@ -527,7 +527,7 @@ function POInner() {
       if (vehicleType.includes('BBส่งตรง') || vehicleType.includes('กล่องส่งตรง')) setVehicleType('')
     } else if (hasOther && total >= 25000) {
       setSourceType('โกดัง')
-      setVehicleType('จองรถ60000')
+      setVehicleType('จองรถ')
     } else if (!hasOther && bt >= 20000) {
       // กล่องล้วน ยอดเกิน 20k → auto-force โรงกล่อง + โรงกล่องส่งตรง
       const boxWT = withdrawalTypes.find(w => w.name.includes('โรงกล่อง'))
@@ -543,7 +543,7 @@ function POInner() {
     } else if (hasOther) {
       // มิกซ์ แต่ยอด < 25,000 — reset ตัวเลือกที่ไม่รองรับในโหมดมิกซ์
       if (sourceType === 'โรงกล่อง' || sourceType === 'โรงบับเบิล') setSourceType('')
-      if (vehicleType === 'จองรถ60000' || vehicleType === 'รถโรงงาน') setVehicleType('')
+      if (vehicleType === 'จองรถ' || vehicleType === 'จองรถ60000' || vehicleType === 'รถโรงงาน') setVehicleType('')
     }
   }, [pending, foyPending, products, sourceType, vehicleType, withdrawalTypes, deliveryMethods, withdrawalTypeId])
 
@@ -1007,7 +1007,7 @@ function POInner() {
     ? Math.round(switchableExclVatTotal * 1.07 * 100) / 100 - _freeDiscountInclVat
     : 0)
   const effectiveTotal  = manualTotal !== '' ? (parseFloat(manualTotal) || 0) : (noVatColTotal + vatColTotal - couponVal)
-  const cannotBook25k   = vehicleType === 'จองรถ60000' && effectiveTotal < 25000
+  const cannotBook25k   = (vehicleType === 'จองรถ' || vehicleType === 'จองรถ60000') && effectiveTotal < 25000
 
   const BOX_GROUPS_RENDER = new Set(['กล่อง', 'กล่อง Thank You', 'กล่องผลไม้ 5 ชั้น', 'กล่อง 5 ชั้น', 'กล่องเอกสาร'])
   let boxTotal = 0, hasNonBoxItems = false

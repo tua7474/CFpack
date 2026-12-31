@@ -23,6 +23,7 @@ async function ensureTable() {
   // เปลี่ยนชื่อตัวเลือกเดิม (เฉพาะชื่อตัวเลือก ไม่แก้ใบจองที่บันทึกไปแล้ว)
   await pool.query(`UPDATE delivery_methods SET name = $1 WHERE name = 'รถCF01'`, [truckName(1)])
   await pool.query(`UPDATE delivery_methods SET name = $1 WHERE name = 'รถCF02'`, [truckName(2)])
+  await pool.query(`UPDATE delivery_methods SET name = 'จองรถ' WHERE name = 'จองรถ60000'`)
 }
 
 export async function GET() {

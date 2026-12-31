@@ -1189,8 +1189,8 @@ export default function OrdersPage() {
                         <td className="px-4 py-3 border-r border-gray-200 w-px">
                           <div className="flex flex-col gap-1.5">
                             <div className="flex justify-between items-center gap-2 text-[11px]">
-                              <span className={order.vehicle_type ? (order.vehicle_type === 'จองรถ60000' ? 'text-blue-700 font-medium' : 'text-green-400 font-medium') : 'text-gray-300'}>
-                                {order.vehicle_type === 'จองรถ60000' ? 'เต็มคัน 25k' : order.vehicle_type === 'รอพ่วง' ? 'รอพ่วง' : order.vehicle_type === 'รับเอง' ? 'รับเอง' : order.vehicle_type === 'รถโรงงาน' ? 'รถโรงงาน' : '—'}
+                              <span className={order.vehicle_type ? ((order.vehicle_type === 'จองรถ' || order.vehicle_type === 'จองรถ60000') ? 'text-blue-700 font-medium' : 'text-green-400 font-medium') : 'text-gray-300'}>
+                                {(order.vehicle_type === 'จองรถ' || order.vehicle_type === 'จองรถ60000') ? 'เต็มคัน 25k' : order.vehicle_type === 'รอพ่วง' ? 'รอพ่วง' : order.vehicle_type === 'รับเอง' ? 'รับเอง' : order.vehicle_type === 'รถโรงงาน' ? 'รถโรงงาน' : '—'}
                               </span>
                               <span className={order.withdrawal_type_id || order.source_type ? 'text-gray-500 font-medium' : 'text-gray-300'}>
                                 {withdrawalTypes.find(w => w.id === order.withdrawal_type_id)?.name ?? order.source_type ?? '—'}

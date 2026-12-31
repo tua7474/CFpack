@@ -2342,7 +2342,7 @@ function queueHeader(title: string, branchName: string) {
   return {
     type: 'box', layout: 'horizontal', alignItems: 'center', backgroundColor: Q_HEAD, paddingAll: '10px', spacing: 'sm',
     contents: [
-      { type: 'text', text: title, color: '#ffffff', weight: 'bold', size: 'sm', flex: 3 },
+      { type: 'text', text: title, color: '#ffffff', size: 'sm', flex: 3 },
       { type: 'text', text: branchName, color: '#f5f5f4', size: 'xxs', flex: 3, align: 'end', wrap: false },
     ],
   }
@@ -2353,7 +2353,7 @@ function buildQueueTypeCard(b: { id: number; name: string }, notes: string[]) {
     type: 'box', layout: 'vertical', flex: 1, backgroundColor: Q_HEAD, cornerRadius: '6px', paddingAll: '8px',
     action: { type: 'postback', data, displayText: label },
     contents: [
-      { type: 'text', text: label, size: 'sm', color: '#ffffff', align: 'center', weight: 'bold' },
+      { type: 'text', text: label, size: 'sm', color: '#ffffff', align: 'center' },
       { type: 'text', text: sub, size: 'xxs', color: '#f5f5f4', align: 'center' },
     ],
   })
@@ -2369,7 +2369,7 @@ function buildQueueTypeCard(b: { id: number; name: string }, notes: string[]) {
             type: 'box', layout: 'vertical', backgroundColor: '#fff7ed', cornerRadius: '6px', paddingAll: '6px',
             contents: notes.map(n => ({ type: 'text', text: n, size: 'xxs', color: '#c2410c', wrap: true })),
           }] : []),
-          { type: 'text', text: 'เลือกแบบจัดส่งก่อน', size: 'xs', color: '#6b6457', weight: 'bold' },
+          { type: 'text', text: 'เลือกแบบจัดส่งก่อน', size: 'xs', color: '#6b6457' },
           { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
             btn('เต็มคัน', `ยอด ${FULL_MIN.toLocaleString('th-TH')}+ ก่อนแวต`, `QTYPE:full:${b.id}`),
             btn('รอพ่วง', `ยอด ${POOL_MIN.toLocaleString('th-TH')}+ ก่อนแวต`, `QTYPE:pool:${b.id}`),
@@ -2392,20 +2392,20 @@ async function buildQueueSlotCard(b: { id: number; name: string }, type: QueueTy
     borderWidth: s.selectable ? '1px' : '0px', borderColor: Q_HEAD,
     ...(s.selectable ? { action: { type: 'uri', label: 'เลือก', uri: urlFor(date, s.truck) } } : {}),
     contents: [
-      { type: 'text', text: s.title, size: 'xxs', weight: 'bold', color: s.selectable ? '#374151' : '#9ca3af', wrap: true },
+      { type: 'text', text: s.title, size: 'xxs', color: s.selectable ? '#374151' : '#9ca3af', wrap: true },
       ...(s.sub ? [{ type: 'text', text: s.sub, size: 'xxs', color: s.selectable ? '#6b6457' : '#9ca3af', wrap: true }] : []),
     ],
   })
   const rows: object[] = [
     { type: 'box', layout: 'horizontal', spacing: 'xs', contents: [
-      { type: 'text', text: 'วัน', size: 'xxs', color: '#9b9484', weight: 'bold', flex: 2 },
-      { type: 'text', text: truckName(1), size: 'xxs', color: '#9b9484', weight: 'bold', flex: 4, align: 'center' },
-      { type: 'text', text: truckName(2), size: 'xxs', color: '#9b9484', weight: 'bold', flex: 4, align: 'center' },
+      { type: 'text', text: 'วัน', size: 'xxs', color: '#9b9484', flex: 2 },
+      { type: 'text', text: truckName(1), size: 'xxs', color: '#9b9484', flex: 4, align: 'center' },
+      { type: 'text', text: truckName(2), size: 'xxs', color: '#9b9484', flex: 4, align: 'center' },
     ] },
   ]
   for (const d of view.days) {
     rows.push({ type: 'box', layout: 'horizontal', spacing: 'xs', margin: 'xs', contents: [
-      { type: 'text', text: d.label, size: 'xxs', color: '#374151', weight: 'bold', flex: 2, gravity: 'center', wrap: true },
+      { type: 'text', text: d.label, size: 'xxs', color: '#374151', flex: 2, gravity: 'center', wrap: true },
       ...d.slots.map(s => cell(d.date, s)),
     ] })
   }
@@ -2912,7 +2912,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
       const header: object = {
         type: 'box', layout: 'horizontal', paddingTop: '3px', paddingBottom: '2px',
         contents: [
-          { type: 'text', text: weekHeaderLabel, size: 'xxs', color: '#9b9484', weight: 'bold' },
+          { type: 'text', text: weekHeaderLabel, size: 'xxs', color: '#9b9484' },
         ],
       }
 
@@ -2960,24 +2960,24 @@ async function handleText(text: string, userId: string, replyToken: string, sour
           ? {
               type: 'box', layout: 'vertical', flex: 3, contents: [
                 { type: 'box', layout: 'horizontal', contents: [
-                  { type: 'text', text: 'NV', size: 'xxs', color: paid ? '#16a34a' : '#c05000', flex: 0, weight: 'bold' },
-                  { type: 'text', text: fmtAmt(Number(o.nv_total)), size: 'xxs', color: paid ? '#16a34a' : '#c05000', weight: 'bold', flex: 1, align: 'end' },
+                  { type: 'text', text: 'NV', size: 'xxs', color: paid ? '#16a34a' : '#c05000', flex: 0 },
+                  { type: 'text', text: fmtAmt(Number(o.nv_total)), size: 'xxs', color: paid ? '#16a34a' : '#c05000', flex: 1, align: 'end' },
                 ]},
                 { type: 'box', layout: 'horizontal', contents: [
-                  { type: 'text', text: 'V', size: 'xxs', color: paid ? '#16a34a' : '#7b1c1c', flex: 0, weight: 'bold' },
-                  { type: 'text', text: fmtAmt(Number(o.v_total)), size: 'xxs', color: paid ? '#16a34a' : '#7b1c1c', weight: 'bold', flex: 1, align: 'end' },
+                  { type: 'text', text: 'V', size: 'xxs', color: paid ? '#16a34a' : '#7b1c1c', flex: 0 },
+                  { type: 'text', text: fmtAmt(Number(o.v_total)), size: 'xxs', color: paid ? '#16a34a' : '#7b1c1c', flex: 1, align: 'end' },
                 ]},
               ],
             }
           : { type: 'text', text: fmtAmt(Number(o.total_amount)), size: 'xxs',
-              color: amtColor, weight: 'bold', flex: 3, align: 'end' }
+              color: amtColor, flex: 3, align: 'end' }
 
         return {
           type: 'box', layout: 'horizontal',
           paddingTop: '1px', paddingBottom: '1px', paddingStart: '2px', paddingEnd: '2px',
           contents: [
             { type: 'text', text: paid ? '✅' : '⏳', size: 'xxs', flex: 1 },
-            { type: 'text', text: o.order_no, size: 'xxs', color: '#333333', weight: 'bold', flex: 4 },
+            { type: 'text', text: o.order_no, size: 'xxs', color: '#333333', flex: 4 },
             { type: 'text', text: dateStr, size: 'xxs', color: '#888888', flex: 3, align: 'center' },
             amtCol,
           ],
@@ -2996,7 +2996,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
         const lastLineColor = '#dc2626'
         const pendingInfo: object[] = [
           { type: 'text', text: `${orders.length} รายการ / ฿${fmtAmt(totalAmt)}`, size: 'xxs', color: '#888888' },
-          { type: 'text', text: lastLineText, size: 'xxs', color: lastLineColor, weight: 'bold' },
+          { type: 'text', text: lastLineText, size: 'xxs', color: lastLineColor },
         ]
         summaryContents.push({ type: 'box', layout: 'vertical', flex: 1, justifyContent: 'center', contents: pendingInfo })
         // แสดงปุ่ม QR เฉพาะเมื่อมียอดสุทธิที่ต้องชำระ
@@ -3007,7 +3007,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
             paddingTop: '4px', paddingBottom: '4px', paddingStart: '8px', paddingEnd: '8px',
             justifyContent: 'center',
             action: { type: 'postback', data: `QR_${weekKey}:${bId}`, displayText: '💳 สร้าง QR ชำระเงิน' },
-            contents: [{ type: 'text', text: '💳 QR', size: 'xxs', color: '#ffffff', align: 'center', weight: 'bold' }],
+            contents: [{ type: 'text', text: '💳 QR', size: 'xxs', color: '#ffffff', align: 'center' }],
           })
         }
       } else {
@@ -3033,7 +3033,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
     const oldTotal = Math.round(oldPending.reduce((s, o) => s + o.remaining, 0) * 100) / 100
     const oldRows: object[] = oldPending.length === 0 ? [] : [
       { type: 'box', layout: 'horizontal', paddingTop: '3px', paddingBottom: '2px',
-        contents: [{ type: 'text', text: '📅 ค้างชำระเก่า (เกิน 2 สัปดาห์)', size: 'xxs', color: '#dc2626', weight: 'bold' }] },
+        contents: [{ type: 'text', text: '📅 ค้างชำระเก่า (เกิน 2 สัปดาห์)', size: 'xxs', color: '#dc2626' }] },
       ...oldPending.slice(0, OLD_MAX).map(o => {
         // วันที่เป็นตัวเลขสั้น ๆ: ปีเดียวกัน = 17/11 · ข้ามปี = 28/12/69 (ปี พ.ศ. 2 หลัก)
         const [yy, mm, dd] = new Date(o.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }).split('-').map(Number)
@@ -3043,16 +3043,16 @@ async function handleText(text: string, userId: string, replyToken: string, sour
         const amtCol = (!partial && o.nv_total != null && o.v_total != null)
           ? { type: 'box', layout: 'vertical', flex: 3, contents: [
               { type: 'box', layout: 'horizontal', contents: [
-                { type: 'text', text: 'NV', size: 'xxs', color: '#c05000', flex: 0, weight: 'bold' },
-                { type: 'text', text: fmtAmt(Number(o.nv_total)), size: 'xxs', color: '#c05000', weight: 'bold', flex: 1, align: 'end' },
+                { type: 'text', text: 'NV', size: 'xxs', color: '#c05000', flex: 0 },
+                { type: 'text', text: fmtAmt(Number(o.nv_total)), size: 'xxs', color: '#c05000', flex: 1, align: 'end' },
               ]},
               { type: 'box', layout: 'horizontal', contents: [
-                { type: 'text', text: 'V', size: 'xxs', color: '#7b1c1c', flex: 0, weight: 'bold' },
-                { type: 'text', text: fmtAmt(Number(o.v_total)), size: 'xxs', color: '#7b1c1c', weight: 'bold', flex: 1, align: 'end' },
+                { type: 'text', text: 'V', size: 'xxs', color: '#7b1c1c', flex: 0 },
+                { type: 'text', text: fmtAmt(Number(o.v_total)), size: 'xxs', color: '#7b1c1c', flex: 1, align: 'end' },
               ]},
             ] }
           : { type: 'box', layout: 'vertical', flex: 3, contents: [
-              { type: 'text', text: fmtAmt(o.remaining), size: 'xxs', color: '#dc2626', weight: 'bold', align: 'end' },
+              { type: 'text', text: fmtAmt(o.remaining), size: 'xxs', color: '#dc2626', align: 'end' },
               ...(partial ? [{ type: 'text', text: `(จ่ายแล้ว ${fmtAmt(o.paid_amount)})`, size: 'xxs', color: '#888888', align: 'end' }] : []),
             ] }
         return {
@@ -3060,7 +3060,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
           paddingTop: '1px', paddingBottom: '1px', paddingStart: '2px', paddingEnd: '2px',
           contents: [
             { type: 'text', text: '⏳', size: 'xxs', flex: 1 },
-            { type: 'text', text: o.order_no, size: 'xxs', color: '#333333', weight: 'bold', flex: 4 },
+            { type: 'text', text: o.order_no, size: 'xxs', color: '#333333', flex: 4 },
             { type: 'text', text: dateStr, size: 'xxs', color: '#888888', flex: 3, align: 'center' },
             amtCol,
           ],
@@ -3071,7 +3071,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
         contents: [
           { type: 'box', layout: 'vertical', flex: 1, justifyContent: 'center', contents: [
             { type: 'text', text: `${oldPending.length} รายการ`, size: 'xxs', color: '#888888' },
-            { type: 'text', text: `ค้าง ฿${fmtAmt(oldTotal)}`, size: 'xxs', color: '#dc2626', weight: 'bold' },
+            { type: 'text', text: `ค้าง ฿${fmtAmt(oldTotal)}`, size: 'xxs', color: '#dc2626' },
           ] },
           ...(branchId !== null ? [{
             type: 'box', layout: 'vertical', flex: 0,
@@ -3079,7 +3079,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
             paddingTop: '4px', paddingBottom: '4px', paddingStart: '8px', paddingEnd: '8px',
             justifyContent: 'center',
             action: { type: 'postback', data: `QR_OLD:${branchId}`, displayText: '💳 สร้าง QR ชำระยอดค้างเก่า' },
-            contents: [{ type: 'text', text: '💳 QR', size: 'xxs', color: '#ffffff', align: 'center', weight: 'bold' }],
+            contents: [{ type: 'text', text: '💳 QR', size: 'xxs', color: '#ffffff', align: 'center' }],
           }] : []),
         ] },
       { type: 'separator', margin: 'xs', color: '#e5e7eb' },
@@ -3108,19 +3108,19 @@ async function handleText(text: string, userId: string, replyToken: string, sour
           backgroundColor: blocked ? '#9ca3af' : '#9b9484',
           cornerRadius: '4px', paddingAll: '6px',
           action: blocked ? { type: 'postback', data: 'NOOP', displayText: 'ค้างชำระอยู่' } : { type: 'uri', uri: bookingUrl },
-          contents: [{ type: 'text', text: 'ใบจอง', size: 'xs', color: '#ffffff', align: 'center', weight: 'bold' }],
+          contents: [{ type: 'text', text: 'ใบจอง', size: 'xs', color: '#ffffff', align: 'center' }],
         },
         {
           type: 'box', layout: 'vertical', flex: 1,
           backgroundColor: '#e5e7eb', cornerRadius: '4px', paddingAll: '6px',
           action: { type: 'uri', uri: ordersUrl },
-          contents: [{ type: 'text', text: 'ประวัติจอง', size: 'xs', color: '#374151', align: 'center', weight: 'bold' }],
+          contents: [{ type: 'text', text: 'ประวัติจอง', size: 'xs', color: '#374151', align: 'center' }],
         },
         {
           type: 'box', layout: 'vertical', flex: 1,
           backgroundColor: '#e5e7eb', cornerRadius: '4px', paddingAll: '6px',
           action: summaryAction,
-          contents: [{ type: 'text', text: 'สรุปยอด', size: 'xs', color: '#374151', align: 'center', weight: 'bold' }],
+          contents: [{ type: 'text', text: 'สรุปยอด', size: 'xs', color: '#374151', align: 'center' }],
         },
       ],
     }
@@ -3135,7 +3135,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
           {
             type: 'box', layout: 'horizontal', alignItems: 'center', spacing: 'sm',
             contents: [
-              { type: 'text', text: '⏸ พักบิล', size: 'xxs', color: '#6366f1', weight: 'bold', flex: 0 },
+              { type: 'text', text: '⏸ พักบิล', size: 'xxs', color: '#6366f1', flex: 0 },
               { type: 'text', text: `${heldOrders.length} รายการ`, size: 'xxs', color: '#888888', flex: 1 },
             ],
           },
@@ -3145,14 +3145,14 @@ async function handleText(text: string, userId: string, replyToken: string, sour
               {
                 type: 'box', flex: 5, layout: 'vertical',
                 contents: [
-                  { type: 'text', text: `#${h.order_no}`, size: 'xxs', color: '#374151', weight: 'bold' },
+                  { type: 'text', text: `#${h.order_no}`, size: 'xxs', color: '#374151' },
                   ...(h.hold_reason ? [{ type: 'text', text: h.hold_reason, size: 'xxs', color: '#888888', wrap: true }] : []),
                 ],
               },
               {
                 type: 'box', flex: 3, layout: 'vertical', alignItems: 'flex-end',
                 contents: [
-                  { type: 'text', text: `฿${fmtAmt(Number(h.total_amount))}`, size: 'xxs', color: '#6366f1', weight: 'bold', align: 'end' },
+                  { type: 'text', text: `฿${fmtAmt(Number(h.total_amount))}`, size: 'xxs', color: '#6366f1', align: 'end' },
                 ],
               },
             ],
@@ -3172,7 +3172,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
         type: 'box', layout: 'vertical', backgroundColor: '#fef2f2',
         cornerRadius: '6px', paddingAll: '6px', margin: 'none',
         contents: [
-          { type: 'text', text: 'ค้างชำระ — จองสินค้าไม่ได้', weight: 'bold', size: 'xs', color: '#dc2626', align: 'center' },
+          { type: 'text', text: 'ค้างชำระ — จองสินค้าไม่ได้', size: 'xs', color: '#dc2626', align: 'center' },
         ]
       }, { type: 'separator', margin: 'sm', color: '#e5e7eb' }] : []),
       ...heldSection,
@@ -3180,7 +3180,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
       ...orderRows,
       ...(creditPending > 0 ? [
         { type: 'separator', margin: 'xs', color: '#e5e7eb' },
-        { type: 'text', text: `💰 ยอดหักค่าของรอตัดบิล ฿${fmtAmt(creditPending)}`, size: 'xxs', color: '#16a34a', weight: 'bold', margin: 'xs' },
+        { type: 'text', text: `💰 ยอดหักค่าของรอตัดบิล ฿${fmtAmt(creditPending)}`, size: 'xxs', color: '#16a34a', margin: 'xs' },
       ] : []),
       { type: 'separator', margin: 'sm', color: '#d1d5db' },
       threeButtons,
@@ -3198,7 +3198,7 @@ async function handleText(text: string, userId: string, replyToken: string, sour
           backgroundColor: blocked ? '#dc2626' : '#9b9484',
           paddingAll: '10px', spacing: 'sm',
           contents: [
-            { type: 'text', text: 'ใบจองสินค้า', color: '#ffffff', weight: 'bold', size: 'sm', flex: 3 },
+            { type: 'text', text: 'ใบจองสินค้า', color: '#ffffff', size: 'sm', flex: 3 },
             { type: 'text', text: branchShort, color: blocked ? '#fecaca' : '#f5f5f4', size: 'xxs', flex: 3, align: 'end', wrap: false },
           ]
         },

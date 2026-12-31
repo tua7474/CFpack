@@ -106,7 +106,7 @@ export default function BookingFoyPage() {
   const [popupVal, setPopupVal]   = useState('')
   const popupInputRef             = useRef<HTMLInputElement>(null)
   const [sourceType, setSourceType]   = useState<'โกดัง' | 'หน้าร้าน' | ''>('')
-  const [vehicleType, setVehicleType] = useState<'จองรถ60000' | 'รอพ่วง' | 'รับเอง' | 'รถโรงงาน' | ''>('')
+  const [vehicleType, setVehicleType] = useState<'จองรถ' | 'รอพ่วง' | 'รับเอง' | 'รถโรงงาน' | ''>('')
   const [manualTotal, setManualTotal] = useState('')
   const [branchInfo, setBranchInfo]       = useState<{ name: string; phone: string } | null>(null)
   const [isAdmin, setIsAdmin]             = useState(true)
@@ -201,7 +201,7 @@ export default function BookingFoyPage() {
       const st = localStorage.getItem('cf_source_type')
       const vt = localStorage.getItem('cf_vehicle_type')
       if (st === 'โกดัง' || st === 'หน้าร้าน') setSourceType(st)
-      if (vt) setVehicleType(vt as 'จองรถ60000' | 'รอพ่วง' | 'รับเอง' | 'รถโรงงาน')
+      if (vt) setVehicleType((vt === 'จองรถ60000' ? 'จองรถ' : vt) as 'จองรถ' | 'รอพ่วง' | 'รับเอง' | 'รถโรงงาน')
     } catch { /* ignore */ }
   }, [])
 
@@ -747,11 +747,11 @@ export default function BookingFoyPage() {
                     <div className="text-[7px] font-semibold text-gray-500 leading-none mb-0.5">รถ</div>
                     <select
                       value={vehicleType}
-                      onChange={e => setVehicleType(e.target.value as 'จองรถ60000' | 'รอพ่วง' | 'รับเอง' | 'รถโรงงาน')}
+                      onChange={e => setVehicleType(e.target.value as 'จองรถ' | 'รอพ่วง' | 'รับเอง' | 'รถโรงงาน')}
                       className={`w-full border-2 rounded font-bold text-[10px] px-0.5 bg-white focus:outline-none ${vehicleType === '' ? 'border-red-400 text-red-500' : 'border-gray-400 text-gray-500'}`}
                     >
                       <option value="" disabled>— เลือก —</option>
-                      <option value="จองรถ60000">เต็มคัน 25k</option>
+                      <option value="จองรถ">จองรถ (เต็มคัน 25k)</option>
                       <option value="รอพ่วง">รอพ่วง</option>
                       <option value="รับเอง">รับเอง</option>
                     </select>
