@@ -5,6 +5,8 @@ import { buildDriverCardFlex, fetchTripFull, notifyBranchArrived } from '@/lib/d
 import { haversineKm, bestInsertionRoute, calcRouteKm, type Coord, type Depot } from '@/lib/route-optimizer'
 import { truckName, TRUCK_ALIASES } from '@/lib/trucks'
 import { getQueueView, takeQueueNotes, onStopDelivered, onStopFailed, FULL_MIN, POOL_MIN, type QueueType } from '@/lib/truck-queue'
+import { parsePmText, createJob, refreshJob, getJob, assignJob, setJobDate, cancelJob, canDispatch, lineAdmin, dayKm,
+  buildJobCard, buildPmOverviewCard, askCoordsMessage, parseCoordsInput, savePlace, addPmManager, ensurePmSchema } from '@/lib/afternoon-jobs'
 
 const TOKEN  = process.env.LINE_CHANNEL_ACCESS_TOKEN!
 const SECRET = process.env.LINE_CHANNEL_SECRET!
@@ -52,6 +54,7 @@ type InputState =
   | { type: 'slip_edit'; slip_id: number; field: 'date' | 'account_name' | 'amount' }
   | { type: 'slip_purpose'; slip_id: number; purpose: 'PAY' | 'STORE'; matched_order_id?: number; matched_order_no?: string }
   | { type: 'stock_image_wait'; snap_no: string; page: 1 | 2 }
+  | { type: 'pm_coords'; job_id: number; at: number }
 
 async function ensureTable() {
   await pool.query(`
@@ -1360,7 +1363,47 @@ async function ensureSlipBranch(slipId: number, source?: Record<string, string>)
 
 // ── Postback handler ──────────────────────────────────────────────────────────
 
-async function handlePostback(data: string, userId: string, replyToken: string, source?: Record<string, string>) {
+async function handlePostback(data: string, userId: string, replyToken: string, source?: Record<string, string>, params?: Record<string, string>) {
+  // ── งานรอบบ่าย: PMJ_T:{id}:{truck} เลือกรถ · PMJ_D:{id} เปลี่ยนวัน · PMJ_X:{id} ยกเลิก · PMJ_S:{id} เปิดการ์ด
+  if (data.startsWith('PMJ_')) {
+    await ensurePmSchema()
+    const [kind, idStr, arg] = data.split(':')
+    const job = await getJob(Number(idStr))
+    if (!job) return reply(replyToken, [{ type: 'text', text: 'ไม่พบงานนี้แล้วครับ' }])
+    if (kind === 'PMJ_S') return reply(replyToken, [buildJobCard(job, await dayKm(job.job_date, job.id))])
+    if (!await canDispatch(userId)) {
+      return reply(replyToken, [{ type: 'text', text: '⛔ ไม่มีสิทธิ์กด\nกดได้เฉพาะคนขับ ผู้จัดการรถ และแอดมิน' }])
+    }
+    if (job.status === 'cancelled') return reply(replyToken, [{ type: 'text', text: `งาน #${job.id} ถูกยกเลิกไปแล้วครับ` }])
+    const name = await getLineDisplayName(userId, source)
+    let next = job
+    if (kind === 'PMJ_T') {
+      const truck = Number(arg)
+      if (truck !== 1 && truck !== 2) return
+      if (job.status === 'need_coords') return reply(replyToken, [{ type: 'text', text: 'ยังรอพิกัดสถานที่ให้ครบก่อนครับ' }])
+      next = (await assignJob(job.id, truck, userId, name)) ?? job
+    } else if (kind === 'PMJ_D') {
+      const d = params?.date
+      if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return
+      next = (await setJobDate(job.id, d)) ?? job
+    } else if (kind === 'PMJ_X') {
+      next = (await cancelJob(job.id, userId, name)) ?? job
+    } else return
+    return reply(replyToken, [buildJobCard(next, await dayKm(next.job_date, next.id))])
+  }
+
+  // ── PMGR_OK:{lineUserId}:{name} — แอดมินยืนยันผู้จัดการรถ ─────────────────
+  if (data.startsWith('PMGR_OK:')) {
+    if (!await lineAdmin(userId)) return reply(replyToken, [{ type: 'text', text: '⛔ เฉพาะแอดมินกดยืนยันได้' }])
+    const rest = data.slice('PMGR_OK:'.length)
+    const i = rest.indexOf(':')
+    const id = i < 0 ? rest : rest.slice(0, i)
+    const nm = i < 0 ? 'ไม่ทราบชื่อ' : rest.slice(i + 1)
+    const r = await addPmManager({ id, name: nm })
+    if (r.already) return reply(replyToken, [{ type: 'text', text: `${nm} เป็นผู้จัดการรถอยู่แล้วครับ` }])
+    return reply(replyToken, [{ type: 'text', text: `✅ ลงทะเบียนผู้จัดการรถแล้ว: ${nm}${r.replaced ? `\n(แทนที่ ${r.replaced.name})` : ''}\nผู้จัดการรถตอนนี้: ${r.list.map(m => m.name).join(', ')}` }])
+  }
+
   // ── STOCK_PRINT:{snap_no} — ส่งลิงก์พิมพ์ฟอร์ม + รอรูป ─────────────────────
   if (data.startsWith('STOCK_PRINT:')) {
     const snap_no  = data.slice('STOCK_PRINT:'.length)
@@ -2432,6 +2475,36 @@ async function buildQueueSlotCard(b: { id: number; name: string }, type: QueueTy
   }
 }
 
+// ── รอบบ่าย: ได้พิกัดแล้ว → จำไว้ ถามที่ถัดไป หรือส่งการ์ดงาน ────────────────────
+async function pmGotCoords(jobId: number, pt: { lat: number; lng: number }, userId: string, replyToken: string) {
+  const before = await refreshJob(jobId)
+  if (!before.job || before.job.status === 'cancelled') {
+    await setInputState(userId, null)
+    return reply(replyToken, [{ type: 'text', text: 'งานนี้ถูกยกเลิกแล้วครับ' }])
+  }
+  const place = before.missing[0]
+  if (place) await savePlace(place.name, pt.lat, pt.lng)
+  const { job, missing } = await refreshJob(jobId)
+  if (missing.length) {
+    await setInputState(userId, { type: 'pm_coords', job_id: jobId, at: Date.now() })
+    return reply(replyToken, [
+      { type: 'text', text: `✅ บันทึกพิกัด "${place?.name}" แล้ว` },
+      askCoordsMessage(missing[0].name, missing.length),
+    ])
+  }
+  await setInputState(userId, null)
+  return reply(replyToken, [
+    ...(place ? [{ type: 'text', text: `✅ บันทึกพิกัด "${place.name}" แล้ว ครั้งหน้าไม่ต้องส่งอีก` }] : []),
+    buildJobCard(job!, await dayKm(job!.job_date, job!.id)),
+  ])
+}
+
+async function handleLocation(lat: number, lng: number, userId: string, replyToken: string) {
+  const st = await getInputState(userId)
+  if (!st || st.type !== 'pm_coords' || Date.now() - st.at > 60 * 60_000) return
+  return pmGotCoords(st.job_id, { lat, lng }, userId, replyToken)
+}
+
 // ── Text handler ──────────────────────────────────────────────────────────────
 
 async function handleText(text: string, userId: string, replyToken: string, source?: Record<string, string>) {
@@ -2489,6 +2562,59 @@ async function handleText(text: string, userId: string, replyToken: string, sour
       { type: 'text', text: '✅ แก้ไขแล้วครับ กรุณาตรวจสอบอีกครั้ง:' },
       slipConfirmCard(slip)
     ])
+  }
+
+  // ── รอบบ่าย: รอพิกัดสถานที่ (พิมพ์ lat,lng หรือวางลิงก์ Google Maps) ─────────
+  if (inputState && inputState.type === 'pm_coords') {
+    if (Date.now() - inputState.at > 60 * 60_000) {
+      await setInputState(userId, null)
+    } else if (t === 'ยกเลิก') {
+      await setInputState(userId, null)
+      await cancelJob(inputState.job_id, userId, await getLineDisplayName(userId, source))
+      return reply(replyToken, [{ type: 'text', text: `✕ ยกเลิกงานรอบบ่าย #${inputState.job_id} แล้วครับ` }])
+    } else if (!/^รอบบ่าย/.test(text.trim())) {
+      const { pt, isLink } = await parseCoordsInput(text)
+      if (pt) return pmGotCoords(inputState.job_id, pt, userId, replyToken)
+      if (isLink) return reply(replyToken, [{ type: 'text', text: '⚠️ อ่านพิกัดจากลิงก์นี้ไม่ได้\nลองกด "แชร์ตำแหน่ง" แทน หรือพิมพ์พิกัด เช่น 13.7563,100.5018' }])
+      // ข้อความอื่น → ทำงานตามปกติ (ยังรอพิกัดอยู่)
+    }
+  }
+
+  // ── รอบบ่าย/รับ…/ส่ง… — ลงงานรอบบ่าย (พิมพ์ได้ทุกกลุ่ม) ───────────────────
+  {
+    const pm = parsePmText(text)
+    if (pm) {
+      if (!pm.ok) return reply(replyToken, [{ type: 'text', text: `❌ ${pm.error}` }])
+      const name = await getLineDisplayName(userId, source)
+      const { job, missing } = await createJob({ date: pm.date, stops: pm.stops, raw: text.trim(), userId, userName: name, groupId: source?.groupId })
+      if (missing.length) {
+        await setInputState(userId, { type: 'pm_coords', job_id: job.id, at: Date.now() })
+        return reply(replyToken, [askCoordsMessage(missing[0].name, missing.length)])
+      }
+      return reply(replyToken, [buildJobCard(job, await dayKm(job.job_date, job.id))])
+    }
+  }
+
+  // ── จองรถบ่าย (คำนี้คำเดียว มีคำอื่นปน = เงียบ) ─────────────────────────────
+  if (t.replace(/\s+/g, '') === 'จองรถบ่าย') {
+    return reply(replyToken, [await buildPmOverviewCard()])
+  }
+
+  // ── ตั้งผู้จัดการรถ — ผู้จัดการขอสิทธิ์กดงานรอบบ่าย แอดมินกดยืนยัน ────────────
+  if (t === 'ตั้งผู้จัดการรถ') {
+    const name = (await getLineDisplayName(userId, source)) ?? 'ไม่ทราบชื่อ'
+    return reply(replyToken, [{
+      type: 'flex', altText: `ขอลงทะเบียนผู้จัดการรถ: ${name}`,
+      contents: { type: 'bubble', size: 'kilo',
+        body: { type: 'box', layout: 'vertical', paddingAll: '12px', spacing: 'sm', backgroundColor: '#fcfaf5', contents: [
+          { type: 'text', text: '🌤 ขอลงทะเบียนผู้จัดการรถ', size: 'sm', color: '#5f594d' },
+          { type: 'text', text: name, size: 'md', color: '#5f594d', wrap: true },
+          { type: 'text', text: 'เมื่อยืนยันแล้ว กดเลือกรถในการ์ดงานรอบบ่ายได้ (ผู้จัดการได้ 2 คน เกินแล้วคนที่ลงไว้นานสุดจะหลุด)', size: 'xxs', color: '#a39c8d', wrap: true },
+          { type: 'box', layout: 'vertical', margin: 'md', cornerRadius: '6px', paddingAll: '8px', backgroundColor: '#ebe4d3',
+            action: { type: 'postback', data: `PMGR_OK:${userId}:${name.slice(0, 60)}`, displayText: 'ยืนยันผู้จัดการรถ' },
+            contents: [{ type: 'text', text: '✅ ยืนยัน (เฉพาะแอดมิน)', size: 'xs', color: '#5f594d', align: 'center' }] },
+        ] } },
+    }])
   }
 
   // ── Product qty input: user typed a number after QI: prompt ──────────────
@@ -3816,10 +3942,12 @@ export async function POST(req: NextRequest) {
     try {
       if (ev.type === 'postback') {
         const data = (ev.postback as Record<string, string>)?.data ?? ''
-        await handlePostback(data, userId, replyToken, source)
+        const params = (ev.postback as { params?: Record<string, string> })?.params
+        await handlePostback(data, userId, replyToken, source, params)
       } else if (ev.type === 'message') {
         const msg = ev.message as Record<string, unknown>
         if (msg?.type === 'text')  await handleText(msg.text as string, userId, replyToken, source)
+        if (msg?.type === 'location') await handleLocation(Number(msg.latitude), Number(msg.longitude), userId, replyToken)
         if (msg?.type === 'image') await handleImage(msg.id as string, userId, replyToken, source, ev.timestamp as number, skipSlipUsers.has(userId))
       }
     } catch (e) {

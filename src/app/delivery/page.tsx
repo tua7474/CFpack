@@ -822,6 +822,222 @@ function TripWeekView({ branches }: { branches: Branch[] }) {
             {loadingPast ? 'กำลังโหลด...' : '↓ ดูสัปดาห์ก่อน'}
           </button>
         </div>
+
+        <RunSummary />
+      </>)}
+    </div>
+  )
+}
+
+// ── สรุปรอบวิ่ง (อา.–ส.) เทียบ 2 คัน แยกเช้า/บ่าย ─────────────────────────────
+type SumCell = { trips: number; pool: number; km: number }
+interface RunSum { from: string; to: string; unassigned: number; noKm: number; trucks: { truck_no: number; name: string; morning: SumCell; afternoon: SumCell; total: SumCell }[] }
+interface PmStopT { kind: 'รับ' | 'ส่ง'; name: string; key: string }
+interface PmJobT { id: number; job_date: string; stops: PmStopT[]; distance_km: number | null; truck_no: number | null; status: string; created_by_name: string | null; assigned_by_name: string | null }
+interface PmPlace { id: number; name: string; lat: number | null; lng: number | null }
+
+const TH_MON_SHORT = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.']
+const TH_MON_LONG  = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม']
+const TH_DOW_SHORT = ['อา.','จ.','อ.','พ.','พฤ.','ศ.','ส.']
+function ymdAdd(ymd: string, n: number) { const d = new Date(ymd + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
+function bkkTodayStr() { return new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10) }
+function sundayOf(ymd: string) { const d = new Date(ymd + 'T00:00:00Z'); return ymdAdd(ymd, -d.getUTCDay()) }
+function thDate(ymd: string, withYear = false) {
+  const d = new Date(ymd + 'T00:00:00Z')
+  return `${d.getUTCDate()} ${TH_MON_SHORT[d.getUTCMonth()]}${withYear ? ' ' + String(d.getUTCFullYear() + 543).slice(2) : ''}`
+}
+function thDow(ymd: string) { const d = new Date(ymd + 'T00:00:00Z'); return `${TH_DOW_SHORT[d.getUTCDay()]} ${d.getUTCDate()} ${TH_MON_SHORT[d.getUTCMonth()]}` }
+const kmFmt = (n: number | null | undefined) => n == null ? '–' : (Math.round(Number(n) * 10) / 10).toLocaleString('th-TH')
+const routeOf = (stops: PmStopT[]) => stops.map(s => `${s.kind} ${s.name}`).join(' → ')
+
+function SumCellView({ c, showPool }: { c: SumCell; showPool: boolean }) {
+  if (!c.trips) return <span className="text-gray-300">–</span>
+  return <span>{c.trips} เที่ยว{showPool && c.pool ? ` · พ่วง ${c.pool}` : ''} · <b className="font-medium">{kmFmt(c.km)}</b> กม.</span>
+}
+
+function SumTable({ title, data }: { title: string; data: RunSum | null }) {
+  const rows: { label: string; key: 'morning' | 'afternoon' | 'total'; pool: boolean }[] = [
+    { label: 'รอบเช้า', key: 'morning', pool: true },
+    { label: 'รอบบ่าย', key: 'afternoon', pool: false },
+    { label: 'รวม', key: 'total', pool: true },
+  ]
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white overflow-x-auto">
+      <div className="px-3 py-2 text-xs text-gray-600 bg-gray-50 border-b border-gray-200">{title}</div>
+      {!data ? <div className="p-4 text-xs text-gray-400 text-center">กำลังโหลด...</div> : (
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-gray-500">
+              <th className="text-left font-normal px-3 py-1.5 w-20"></th>
+              {data.trucks.map(t => <th key={t.truck_no} className="text-left font-normal px-3 py-1.5">{t.name}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(r => (
+              <tr key={r.key} className={`border-t border-gray-100 ${r.key === 'total' ? 'bg-gray-50' : r.key === 'afternoon' ? 'bg-amber-50/30' : ''}`}>
+                <td className="px-3 py-1.5 text-gray-500">{r.label}</td>
+                {data.trucks.map(t => <td key={t.truck_no} className="px-3 py-1.5 text-gray-700"><SumCellView c={t[r.key]} showPool={r.pool} /></td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {data && (data.unassigned > 0 || data.noKm > 0) && (
+        <div className="px-3 py-1.5 text-[11px] text-amber-700 border-t border-gray-100">
+          {data.unassigned > 0 && <>งานบ่ายยังไม่มีคนรับ {data.unassigned} งาน (ยังไม่นับ) </>}
+          {data.noKm > 0 && <>· {data.noKm} เที่ยวยังไม่มีระยะ</>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function RunSummary() {
+  const [weekSun, setWeekSun] = useState(() => sundayOf(bkkTodayStr()))
+  const [week, setWeek]   = useState<RunSum | null>(null)
+  const [month, setMonth] = useState<RunSum | null>(null)
+  const weekSat = ymdAdd(weekSun, 6)
+  const ym = weekSat.slice(0, 7)
+  const mFrom = ym + '-01'
+  const mTo = ymdAdd(ymdAdd(mFrom, 32).slice(0, 7) + '-01', -1)
+  useEffect(() => {
+    setWeek(null)
+    fetch(`/api/delivery/summary?from=${weekSun}&to=${weekSat}`).then(r => r.ok ? r.json() : null).then(setWeek).catch(() => {})
+  }, [weekSun, weekSat])
+  useEffect(() => {
+    setMonth(null)
+    fetch(`/api/delivery/summary?from=${mFrom}&to=${mTo}`).then(r => r.ok ? r.json() : null).then(setMonth).catch(() => {})
+  }, [mFrom, mTo])
+  const mIdx = Number(ym.slice(5, 7)) - 1
+  return (
+    <div className="flex flex-col gap-3 pt-2">
+      <div className="flex items-center gap-2">
+        <span className="text-sm text-gray-600">📈 สรุปรอบวิ่ง</span>
+        <button onClick={() => setWeekSun(ymdAdd(weekSun, -7))} className="px-2 py-0.5 text-xs rounded border border-gray-300 bg-white hover:bg-gray-50 text-gray-500">◀</button>
+        <span className="text-xs text-gray-600">อา. {thDate(weekSun, true)} – ส. {thDate(weekSat, true)}</span>
+        <button onClick={() => setWeekSun(ymdAdd(weekSun, 7))} className="px-2 py-0.5 text-xs rounded border border-gray-300 bg-white hover:bg-gray-50 text-gray-500">▶</button>
+        {weekSun !== sundayOf(bkkTodayStr()) && (
+          <button onClick={() => setWeekSun(sundayOf(bkkTodayStr()))} className="text-xs text-orange-600 hover:underline">สัปดาห์นี้</button>
+        )}
+      </div>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+        <SumTable title={`สัปดาห์ อา. ${thDate(weekSun)} – ส. ${thDate(weekSat)}`} data={week} />
+        <SumTable title={`รวมเดือน ${TH_MON_LONG[mIdx]} ${Number(ym.slice(0, 4)) + 543}`} data={month} />
+      </div>
+      <p className="text-[11px] text-gray-400">เที่ยว = รอบที่วิ่ง (ไม่นับรอบยกเลิก) · พ่วง = จำนวนจุดพ่วงในเที่ยวเหล่านั้น · กม. ใช้ระยะจริงถ้ากรอก ไม่มีใช้ระยะคำนวณ · รอบบ่ายนับเฉพาะงานที่มีคนรับแล้ว</p>
+    </div>
+  )
+}
+
+// ── แท็บรอบบ่าย: งานที่ลงทางไลน์ + สถานที่ + ผู้จัดการรถ ─────────────────────────
+function PlaceRow({ p, onSaved }: { p: PmPlace; onSaved: () => void }) {
+  const [name, setName] = useState(p.name)
+  const [ll, setLl] = useState(p.lat != null && p.lng != null ? `${p.lat},${p.lng}` : '')
+  const [msg, setMsg] = useState('')
+  const dirty = name !== p.name || ll !== (p.lat != null && p.lng != null ? `${p.lat},${p.lng}` : '')
+  const save = async () => {
+    const m = ll.trim().match(/^(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)$/)
+    if (ll.trim() && !m) { setMsg('พิกัดต้องเป็น lat,lng'); return }
+    const r = await fetch('/api/delivery/afternoon', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'place', id: p.id, name, lat: m ? m[1] : null, lng: m ? m[2] : null }) })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) { setMsg(j.error ?? 'บันทึกไม่ได้'); return }
+    setMsg('บันทึกแล้ว'); onSaved()
+  }
+  return (
+    <tr className="border-t border-gray-100">
+      <td className="px-2 py-1"><input value={name} onChange={e => setName(e.target.value)} className="w-full border border-gray-200 rounded px-1.5 py-0.5 text-xs" /></td>
+      <td className="px-2 py-1"><input value={ll} onChange={e => setLl(e.target.value)} placeholder="13.7563,100.5018" className="w-full border border-gray-200 rounded px-1.5 py-0.5 text-xs" /></td>
+      <td className="px-2 py-1 whitespace-nowrap">
+        {p.lat != null && p.lng != null && <a href={`https://www.google.com/maps?q=${p.lat},${p.lng}`} target="_blank" rel="noreferrer" className="text-xs text-blue-600 hover:underline mr-2">แผนที่</a>}
+        <button onClick={save} disabled={!dirty} className="px-2 py-0.5 text-xs rounded bg-[#9b9484] text-white disabled:opacity-40">บันทึก</button>
+        {msg && <span className="ml-2 text-[11px] text-gray-500">{msg}</span>}
+      </td>
+    </tr>
+  )
+}
+
+function AfternoonTab() {
+  const [weekSun, setWeekSun] = useState(() => sundayOf(bkkTodayStr()))
+  const [data, setData] = useState<{ jobs: PmJobT[]; places: PmPlace[]; managers: { id: string; name: string }[] } | null>(null)
+  const weekSat = ymdAdd(weekSun, 6)
+  const load = useCallback(() => {
+    fetch(`/api/delivery/afternoon?from=${weekSun}&to=${weekSat}`).then(r => r.ok ? r.json() : null).then(setData).catch(() => {})
+  }, [weekSun, weekSat])
+  useEffect(() => { setData(null); load() }, [load])
+  const removeMgr = async (id: string, name: string) => {
+    if (!confirm(`เอา ${name} ออกจากผู้จัดการรถ?`)) return
+    await fetch('/api/delivery/afternoon', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'remove_manager', id }) })
+    load()
+  }
+  const statusText = (j: PmJobT) =>
+    j.status === 'assigned' ? <span className="text-green-700">รับแล้ว</span>
+    : j.status === 'cancelled' ? <span className="text-gray-400">ยกเลิก</span>
+    : j.status === 'need_coords' ? <span className="text-amber-700">รอพิกัด</span>
+    : <span className="text-orange-600">รอคนรับ</span>
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex items-center gap-2">
+        <span className="text-sm text-gray-600">🌤 งานรอบบ่าย</span>
+        <button onClick={() => setWeekSun(ymdAdd(weekSun, -7))} className="px-2 py-0.5 text-xs rounded border border-gray-300 bg-white hover:bg-gray-50 text-gray-500">◀</button>
+        <span className="text-xs text-gray-600">อา. {thDate(weekSun, true)} – ส. {thDate(weekSat, true)}</span>
+        <button onClick={() => setWeekSun(ymdAdd(weekSun, 7))} className="px-2 py-0.5 text-xs rounded border border-gray-300 bg-white hover:bg-gray-50 text-gray-500">▶</button>
+      </div>
+      {!data ? <div className="text-xs text-gray-400 py-6 text-center">กำลังโหลด...</div> : (<>
+        <div className="rounded-lg border border-gray-200 bg-white overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-[#faf7ef] text-gray-500">
+              <tr>
+                <th className="text-left font-normal px-3 py-1.5">วัน</th>
+                <th className="text-left font-normal px-3 py-1.5">#</th>
+                <th className="text-left font-normal px-3 py-1.5">รถ</th>
+                <th className="text-left font-normal px-3 py-1.5">เส้นทาง</th>
+                <th className="text-right font-normal px-3 py-1.5">กม.</th>
+                <th className="text-left font-normal px-3 py-1.5">ลงงาน / กดโดย</th>
+                <th className="text-left font-normal px-3 py-1.5">สถานะ</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.jobs.length === 0 && <tr><td colSpan={7} className="px-3 py-4 text-center text-gray-400">ยังไม่มีงานรอบบ่ายในสัปดาห์นี้</td></tr>}
+              {data.jobs.map(j => (
+                <tr key={j.id} className={`border-t border-gray-100 ${j.status === 'cancelled' ? 'text-gray-400 line-through' : 'text-gray-700'}`}>
+                  <td className="px-3 py-1.5 whitespace-nowrap">{thDow(j.job_date)}</td>
+                  <td className="px-3 py-1.5 text-gray-400">{j.id}</td>
+                  <td className="px-3 py-1.5 whitespace-nowrap">{j.truck_no ? truckName(j.truck_no) : '–'}</td>
+                  <td className="px-3 py-1.5">{routeOf(j.stops)}</td>
+                  <td className="px-3 py-1.5 text-right">{kmFmt(j.distance_km)}</td>
+                  <td className="px-3 py-1.5 text-gray-500">{j.created_by_name ?? '–'}{j.assigned_by_name ? ` / ${j.assigned_by_name}` : ''}</td>
+                  <td className="px-3 py-1.5 no-underline">{statusText(j)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="rounded-lg border border-gray-200 bg-white p-3 text-xs text-gray-600">
+          <div className="mb-1.5">👥 ผู้จัดการรถ (กดการ์ดรอบบ่ายได้) — ลงทะเบียนโดยพิมพ์ <b className="font-medium">ตั้งผู้จัดการรถ</b> ในไลน์ แล้วแอดมินกดยืนยัน</div>
+          {data.managers.length === 0 ? <span className="text-gray-400">ยังไม่มี</span> : data.managers.map(m => (
+            <span key={m.id} className="inline-flex items-center gap-1 mr-3 px-2 py-0.5 rounded bg-gray-100">
+              {m.name}<button onClick={() => removeMgr(m.id, m.name)} className="text-gray-400 hover:text-red-500">✕</button>
+            </span>
+          ))}
+          <div className="mt-1.5 text-gray-400">คนขับใช้คำสั่ง "ตั้งคนขับ" เดิม · แอดมินกดได้เสมอ</div>
+        </div>
+
+        <div className="rounded-lg border border-gray-200 bg-white overflow-x-auto">
+          <div className="px-3 py-2 text-xs text-gray-600 bg-gray-50 border-b border-gray-200">📍 สถานที่รอบบ่าย (จำพิกัดไว้ใช้คำนวณระยะ · แก้แล้วระยะของงานที่ใช้ที่นี้คำนวณใหม่)</div>
+          <table className="w-full text-xs">
+            <thead className="text-gray-500"><tr>
+              <th className="text-left font-normal px-2 py-1.5">ชื่อ</th>
+              <th className="text-left font-normal px-2 py-1.5">พิกัด (lat,lng)</th>
+              <th className="px-2 py-1.5"></th>
+            </tr></thead>
+            <tbody>
+              {data.places.length === 0 && <tr><td colSpan={3} className="px-3 py-4 text-center text-gray-400">ยังไม่มีสถานที่ (จะเพิ่มเองเมื่อลงงานทางไลน์)</td></tr>}
+              {data.places.map(p => <PlaceRow key={`${p.id}-${p.name}-${p.lat}-${p.lng}`} p={p} onSaved={load} />)}
+            </tbody>
+          </table>
+        </div>
       </>)}
     </div>
   )
@@ -1064,7 +1280,7 @@ export default function DeliveryPage() {
   const [loadingSched, setLoadingSched] = useState(true)
   const [busySched, setBusySched]       = useState(false)
 
-  const [activeTab, setActiveTab] = useState<'schedule' | 'trips' | 'history'>('trips')
+  const [activeTab, setActiveTab] = useState<'schedule' | 'trips' | 'afternoon' | 'history'>('trips')
 
   const weekThis = getWeekStart(0)
   const weekNext = getWeekStart(1)
@@ -1266,6 +1482,11 @@ export default function DeliveryPage() {
           🚛 รอบวิ่ง
         </button>
         <button
+          onClick={() => setActiveTab('afternoon')}
+          className={`px-4 py-2.5 text-sm font-medium transition-colors whitespace-nowrap border-b-2 ${activeTab === 'afternoon' ? 'border-orange-500 text-orange-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+          🌤 รอบบ่าย
+        </button>
+        <button
           onClick={() => setActiveTab('history')}
           className={`px-4 py-2.5 text-sm font-medium transition-colors whitespace-nowrap border-b-2 ${activeTab === 'history' ? 'border-orange-500 text-orange-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
           📊 ประวัติการวิ่ง
@@ -1278,6 +1499,8 @@ export default function DeliveryPage() {
         {activeTab === 'history' && <HistoryTable />}
 
         {activeTab === 'trips' && <TripWeekView branches={branches} />}
+
+        {activeTab === 'afternoon' && <AfternoonTab />}
 
         {activeTab === 'schedule' && <>
         <DriverSettings />
